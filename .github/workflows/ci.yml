@@ -81,6 +81,29 @@ jobs:
       # Reads deny.toml. --locked: check the versions in Cargo.lock as they are.
       - run: cargo deny --locked check
 
+  zizmor:
+    name: zizmor (workflow lint)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # zizmor reads the files in .github/ (these workflows and dependabot.yml)
+      # and looks for security mistakes: unpinned actions, too-wide permissions,
+      # untrusted text pasted into shell commands, leaked tokens, and more.
+      # Docs: https://docs.zizmor.sh/audits/
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          # An exact zizmor version, so a new release can't change the result
+          # without a commit here.
+          version: 1.33.1
+          # Print the findings and fail the job, instead of uploading them to
+          # the Security tab (which would need the security-events permission).
+          advanced-security: false
+          # Also mark each finding on the line of the file it's about.
+          annotations: true
+
   build:
     name: musl release build
     runs-on: ubuntu-26.04
