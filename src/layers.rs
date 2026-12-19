@@ -23,6 +23,8 @@ use tower_http::{
 };
 use tracing::Level;
 
+use crate::rate_limit::{self, RateLimiter};
+
 /// The longest a request may take before the visitor gets an error.
 ///
 /// Our pages answer in well under a millisecond, so this only trips when
@@ -55,7 +57,7 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; base-uri 'none'; \
 ///
 /// `ServiceBuilder` lists the layers from the outside in: the first one sees
 /// the request first and the response last.
-pub fn wrap(router: Router) -> Router {
+pub fn wrap(router: Router, limiter: RateLimiter) -> Router {
     router.layer(
         ServiceBuilder::new()
             // Logs one line per request once its response is ready: method,
@@ -71,6 +73,9 @@ pub fn wrap(router: Router) -> Router {
             )
             // Adds the security headers to every response, error pages included.
             .layer(middleware::map_response(security_headers))
+            // Answers "429 Too Many Requests" to a visitor who sends requests
+            // too fast (see rate_limit.rs). Early, so a flood costs little work.
+            .layer(middleware::from_fn_with_state(limiter, rate_limit::limit))
             // Gives up on a request after REQUEST_TIMEOUT and answers
             // "503 Service Unavailable": the server, not the visitor, was too slow.
             // Inside the headers layer, so that error page gets the headers too.
@@ -154,7 +159,7 @@ mod tests {
                 "/upload",
                 post(|body: Bytes| async move { body.len().to_string() }),
             );
-        wrap(routes)
+        wrap(routes, RateLimiter::default())
     }
 
     /// Sends one request through the layers and returns the response.
@@ -233,5 +238,25 @@ mod tests {
                 "nosniff"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn too_many_requests_get_a_429() {
+        // One app for all the requests, so they share one rate limiter.
+        // (`send` builds a fresh app, with a fresh limiter, every time.)
+        let app = test_app();
+        let hello = || Request::get("/hello").body(Body::empty()).unwrap();
+        for _ in 0..rate_limit::BURST {
+            let response = app.clone().oneshot(hello()).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+
+        let response = app.oneshot(hello()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
     }
 }

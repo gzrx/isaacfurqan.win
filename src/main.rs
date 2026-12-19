@@ -5,6 +5,7 @@
 //! - `logging`: what the server prints while it runs
 //! - `routes`: which URL runs which code
 //! - `layers`: middleware that runs around every request
+//! - `rate_limit`: how many requests a visitor may send
 //! - `pages`: the HTML
 
 // `mod x;` tells the compiler "there is a module in src/x.rs". Without
@@ -13,12 +14,15 @@ mod config;
 mod layers;
 mod logging;
 mod pages;
+mod rate_limit;
 mod routes;
+
+use std::net::SocketAddr;
 
 use tokio::net::TcpListener;
 use tracing::info;
 
-use crate::config::Config;
+use crate::{config::Config, rate_limit::RateLimiter};
 
 // `#[tokio::main]` turns `async fn main` into a normal `fn main` that starts the
 // Tokio runtime (the engine that runs async code) and runs our code on it.
@@ -34,7 +38,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `from_env` returns `Result<Config, String>`. `?` converts the `String`
     // error into the `Box<dyn Error>` that `main` returns.
     let config = Config::from_env()?;
-    let app = layers::wrap(routes::router(&config));
+    let limiter = RateLimiter::default();
+    // `tokio::spawn` starts a *task*: async code that runs in the background,
+    // next to the server, for as long as the program runs. This one keeps the
+    // rate limiter's memory small. `clone()` copies only the `Arc` pointer
+    // inside, so the task and the middleware share the same buckets.
+    tokio::spawn(limiter.clone().forget_idle_visitors());
+    let app = layers::wrap(routes::router(&config), limiter);
 
     // The default address, 127.0.0.1, is loopback: only programs on the same
     // machine can connect. On the VPS the Cloudflare tunnel is the only one that will.
@@ -48,6 +58,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // Serve requests until the process is stopped.
-    axum::serve(listener, app).await?;
+    // `into_make_service_with_connect_info` attaches each connection's address
+    // to its requests (`ConnectInfo`), which the rate limiter goes by.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
