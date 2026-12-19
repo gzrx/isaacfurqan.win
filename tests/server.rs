@@ -183,3 +183,39 @@ fn sigterm_stops_the_app_cleanly() {
     assert!(log.contains("SIGTERM received"), "log was: {log}");
     assert!(log.ends_with("stopped"), "log was: {log}");
 }
+
+/// The Cache-Control header of a raw HTTP response, or "" if it has none.
+///
+/// The headers end at the first empty line (`\r\n\r\n`); the body follows, so
+/// we only search the part before it.
+fn cache_control(response: &str) -> &str {
+    let headers = response.split("\r\n\r\n").next().unwrap_or("");
+    headers
+        .lines()
+        .find_map(|line| line.strip_prefix("cache-control: "))
+        .unwrap_or("")
+}
+
+#[test]
+fn only_html_asks_cloudflare_to_leave_it_unchanged() {
+    let server = Server::start();
+    // The home page and the 404 page are HTML.
+    for path in ["/", "/no-such-page"] {
+        let response = server.get(path);
+        assert_eq!(
+            cache_control(&response),
+            "no-transform",
+            "response was: {response}"
+        );
+    }
+    // Everything else keeps exactly the caching its route chose.
+    assert_eq!(
+        cache_control(&server.get("/assets/style.css")),
+        "public, max-age=3600"
+    );
+    assert_eq!(
+        cache_control(&server.get("/resume.pdf")),
+        "public, max-age=300"
+    );
+    assert_eq!(cache_control(&server.get("/healthz")), "");
+}

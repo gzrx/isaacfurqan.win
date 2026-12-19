@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use axum::{
     Router,
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware,
     response::Response,
 };
@@ -53,6 +53,11 @@ const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; base-uri 'none'; \
      form-action 'self'; frame-ancestors 'none'; object-src 'none'";
 
+/// The Cache-Control directive that asks everything between us and the visitor
+/// (here, Cloudflare) to pass a response on exactly as we sent it. It's part of
+/// the HTTP standard: RFC 9111, section 5.2.2.6.
+const NO_TRANSFORM: &str = "no-transform";
+
 /// Wraps the router in our middleware.
 ///
 /// `ServiceBuilder` lists the layers from the outside in: the first one sees
@@ -73,6 +78,8 @@ pub fn wrap(router: Router, limiter: RateLimiter) -> Router {
             )
             // Adds the security headers to every response, error pages included.
             .layer(middleware::map_response(security_headers))
+            // Asks Cloudflare not to add its own scripts to our HTML pages.
+            .layer(middleware::map_response(no_transform_for_html))
             // Answers "429 Too Many Requests" to a visitor who sends requests
             // too fast (see rate_limit.rs). Early, so a flood costs little work.
             .layer(middleware::from_fn_with_state(limiter, rate_limit::limit))
@@ -129,6 +136,74 @@ async fn security_headers<B>(mut response: Response<B>) -> Response<B> {
     response
 }
 
+/// Asks Cloudflare to deliver our HTML pages exactly as the app wrote them.
+///
+/// Cloudflare can edit HTML on its way to the visitor, and by default it adds
+/// two `<script>` tags before `</body>`: a bot check and a visitor counter.
+/// Our Content-Security-Policy blocks both (one is inline, the other comes
+/// from another site), so all they do is fill the browser's console with
+/// errors. `Cache-Control: no-transform` is the standard way to say "don't
+/// change this", and Cloudflare adds neither script when it sees it.
+///
+/// Only HTML gets it. Cloudflare adds scripts to HTML only, and no-transform
+/// also stops Cloudflare from compressing a response, which the stylesheet
+/// should keep.
+async fn no_transform_for_html<B>(mut response: Response<B>) -> Response<B> {
+    // `get` gives an `Option`: `Some(value)`, or `None` if there's no such
+    // header. `and_then` goes on only with a `Some`. `to_str` fails if the
+    // value isn't plain text, and `.ok()` turns that failure into `None` too.
+    // `is_some_and` asks a yes/no question about what's inside, and says no
+    // for `None`. Maud's pages say "text/html; charset=utf-8".
+    let is_html = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|content_type| content_type.starts_with("text/html"));
+    if is_html {
+        add_no_transform(response.headers_mut());
+    }
+    response
+}
+
+/// Adds `no-transform` to the Cache-Control header and keeps whatever is
+/// already there, so a page that chooses its own caching keeps it.
+fn add_no_transform(headers: &mut HeaderMap) {
+    // We build the new value as an owned `String` first. While we're still
+    // reading the old value we hold a shared borrow of `headers`, and Rust
+    // won't let us change them until that borrow ends.
+    let new_value = match headers.get(header::CACHE_CONTROL) {
+        // No Cache-Control yet (true of every page today): no-transform alone.
+        // It says nothing about caching, so nothing caches the page that
+        // didn't before.
+        None => NO_TRANSFORM.to_string(),
+        Some(value) => {
+            // `let ... else`: if `to_str` fails (the value isn't plain text,
+            // which we never send), leave the header alone rather than guess.
+            let Ok(text) = value.to_str() else {
+                return;
+            };
+            // Directives are separated by commas, may have spaces around
+            // them, and ignore case. `split` cuts the text into pieces, and
+            // `any` runs the closure (the `|directive| ...` part) on each
+            // piece until one says yes.
+            let already_there = text
+                .split(',')
+                .any(|directive| directive.trim().eq_ignore_ascii_case(NO_TRANSFORM));
+            if already_there {
+                return;
+            }
+            // "public, max-age=60" becomes "public, max-age=60, no-transform".
+            format!("{text}, {NO_TRANSFORM}")
+        }
+    };
+    // `from_str` checks that the text is a valid header value. Ours always is
+    // (a valid value plus ", no-transform"), so `if let` only skips a case
+    // that can't happen, without crashing a request over it.
+    if let Ok(value) = HeaderValue::from_str(&new_value) {
+        headers.insert(header::CACHE_CONTROL, value);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // Logging is tested in tests/server.rs, against the real program: see the
@@ -136,6 +211,7 @@ mod tests {
     use axum::{
         body::{Body, Bytes},
         http::Request,
+        response::Html,
         routing::{get, post},
     };
     use tower::ServiceExt;
@@ -146,6 +222,8 @@ mod tests {
     fn test_app() -> Router {
         let routes = Router::new()
             .route("/hello", get(|| async { "hi" }))
+            // An HTML page, like the ones Maud makes.
+            .route("/page", get(|| async { Html("<p>hi</p>") }))
             // A handler that takes a minute, far longer than REQUEST_TIMEOUT.
             .route(
                 "/slow",
@@ -257,6 +335,42 @@ mod tests {
         assert_eq!(
             response.headers()[header::X_CONTENT_TYPE_OPTIONS],
             "nosniff"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_html_responses_get_no_transform() {
+        let page = get_path("/page").await;
+        assert_eq!(page.headers()[header::CACHE_CONTROL], NO_TRANSFORM);
+
+        // "hi" is plain text. Cloudflare doesn't add scripts to that, so
+        // there's nothing to ask for.
+        let text = get_path("/hello").await;
+        assert!(text.headers().get(header::CACHE_CONTROL).is_none());
+    }
+
+    /// Runs `add_no_transform` on headers that hold `cache_control` (or no
+    /// Cache-Control at all, for `None`) and returns the Cache-Control after.
+    fn after_adding_no_transform(cache_control: Option<&'static str>) -> String {
+        let mut headers = HeaderMap::new();
+        if let Some(value) = cache_control {
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
+        }
+        add_no_transform(&mut headers);
+        headers[header::CACHE_CONTROL].to_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn no_transform_is_added_to_the_cache_control_already_there() {
+        assert_eq!(after_adding_no_transform(None), "no-transform");
+        assert_eq!(
+            after_adding_no_transform(Some("public, max-age=60")),
+            "public, max-age=60, no-transform"
+        );
+        // Already there, in any case and spacing: left alone, not doubled.
+        assert_eq!(
+            after_adding_no_transform(Some("max-age=60,No-Transform")),
+            "max-age=60,No-Transform"
         );
     }
 }
