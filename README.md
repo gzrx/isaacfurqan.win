@@ -1,0 +1,54 @@
+# isaacfurqan.win
+
+The source of my portfolio website, [isaacfurqan.win](https://isaacfurqan.win), written in Rust.
+
+**Status:** MVP in progress, not deployed yet.
+
+## Stack
+- [Axum](https://github.com/tokio-rs/axum) web server on the [Tokio](https://tokio.rs) async runtime
+- [Maud](https://maud.lambda.xyz) for HTML: the templates are Rust code, checked by the compiler and escaped automatically
+- Plain CSS, compiled into the binary
+- In production: a static (musl) binary in a sandboxed systemd service on a small Debian VPS, reachable only through a Cloudflare Tunnel
+
+## Run it locally
+You need Rust, installed with [rustup](https://rustup.rs).
+
+```sh
+cargo run                                   # then open http://127.0.0.1:8080
+cargo test                                  # run the tests
+cargo clippy --all-targets -- -D warnings   # lints; must be clean
+cargo fmt                                   # format the code
+```
+
+The resume PDF isn't in git. For `/resume.pdf` to work locally, put a copy at `content/resume.pdf` (the folder is git-ignored):
+
+```sh
+mkdir -p content && cp <resume repo>/out/web.pdf content/resume.pdf
+```
+
+## Settings
+Read from environment variables at startup. The defaults suit local development.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `PORTFOLIO_ADDR` | `127.0.0.1:8080` | The address and port to listen on |
+| `PORTFOLIO_CONTENT_DIR` | `content` | The folder with content that isn't in git (`resume.pdf`) |
+
+## Where things are
+| Path | What |
+|---|---|
+| `src/main.rs` | Starts the server |
+| `src/config.rs` | Settings from environment variables |
+| `src/routes.rs` | Which URL runs which code, plus the tests |
+| `src/pages.rs` | The HTML pages |
+| `assets/style.css` | The stylesheet (compiled into the binary) |
+| `tests/fixtures/` | Test data |
+
+## Release build
+The server runs a fully static Linux binary, so it doesn't depend on the server's C library version:
+
+```sh
+rustup target add x86_64-unknown-linux-musl   # once
+cargo build --release --target x86_64-unknown-linux-musl
+# → target/x86_64-unknown-linux-musl/release/portfolio
+```
