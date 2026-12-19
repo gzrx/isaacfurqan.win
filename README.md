@@ -52,3 +52,10 @@ rustup target add x86_64-unknown-linux-musl   # once
 cargo build --release --target x86_64-unknown-linux-musl
 # → target/x86_64-unknown-linux-musl/release/portfolio
 ```
+
+## License
+Copyright (C) 2026 Isaac Furqan
+
+Licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (`AGPL-3.0-or-later`). You may use, change and share this code. If you run a modified version that others use over a network, you must offer them its source code under the same license.
+
+The site's footer links to this repository, which is how the running site offers its source.

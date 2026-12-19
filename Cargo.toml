@@ -3,6 +3,7 @@ name = "portfolio"
 version = "0.1.0"
 edition = "2024"
 description = "Isaac Furqan's portfolio website, served at https://isaacfurqan.win"
+license = "AGPL-3.0-or-later"
 # Never upload this to crates.io by accident: it's a website, not a library.
 publish = false
 
