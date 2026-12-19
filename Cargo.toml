@@ -2,5 +2,18 @@
 name = "portfolio"
 version = "0.1.0"
 edition = "2024"
+description = "Isaac Furqan's portfolio website, served at https://isaacfurqan.win"
+# Never upload this to crates.io by accident: it's a website, not a library.
+publish = false
 
 [dependencies]
+# Web framework: routing, handlers, turning return values into HTTP responses.
+axum = "0.8"
+# Async runtime that runs axum. "macros" gives #[tokio::main], "net" the TCP listener,
+# "rt-multi-thread" a runtime that uses all CPU cores.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+
+[lints.rust]
+# Security baseline: no `unsafe` blocks anywhere in this crate. The compiler then
+# guarantees our own code has no memory bugs (use-after-free, buffer overflows...).
+unsafe_code = "forbid"
