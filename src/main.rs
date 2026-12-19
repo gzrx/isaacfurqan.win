@@ -2,16 +2,21 @@
 //!
 //! `main.rs` only starts the server. The rest lives in modules:
 //! - `config`: settings from environment variables
+//! - `logging`: what the server prints while it runs
 //! - `routes`: which URL runs which code
+//! - `layers`: middleware that runs around every request
 //! - `pages`: the HTML
 
 // `mod x;` tells the compiler "there is a module in src/x.rs". Without
 // this line the file isn't part of the program at all.
 mod config;
+mod layers;
+mod logging;
 mod pages;
 mod routes;
 
 use tokio::net::TcpListener;
+use tracing::info;
 
 use crate::config::Config;
 
@@ -23,15 +28,20 @@ use crate::config::Config;
 // already taken) ends the program with an error message instead of a panic.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // First, so that everything after this can log.
+    logging::init();
+
     // `from_env` returns `Result<Config, String>`. `?` converts the `String`
     // error into the `Box<dyn Error>` that `main` returns.
     let config = Config::from_env()?;
-    let app = routes::router(&config);
+    let app = layers::wrap(routes::router(&config));
 
     // The default address, 127.0.0.1, is loopback: only programs on the same
     // machine can connect. On the VPS the Cloudflare tunnel is the only one that will.
     let listener = TcpListener::bind(config.addr).await?;
-    println!(
+    // `info!` works like `println!`, but goes through the logger: the line gets
+    // a level (INFO), and a timestamp when it isn't going to the journal.
+    info!(
         "listening on http://{}, content from {}",
         listener.local_addr()?,
         config.content_dir.display()

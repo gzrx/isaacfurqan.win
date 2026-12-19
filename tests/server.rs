@@ -1,0 +1,110 @@
+//! End-to-end tests: they start the real `portfolio` program, the same way the
+//! server runs it, and talk to it over the network.
+//!
+//! Files in `tests/` are *integration tests*. Cargo compiles each one as its
+//! own program, separate from the app, so it can only use the app from the
+//! outside, like a visitor would.
+//!
+//! Logging is tested here rather than inside the app on purpose. `tracing`
+//! remembers, for each place that logs, whether anyone is listening. A test
+//! that sets up a logger for its own thread can lose that race against a test
+//! running in parallel, which caches "nobody listens" for both. A separate
+//! process has its own memory, so the race can't happen.
+
+use std::{
+    io::{BufRead, BufReader, Lines, Read, Write},
+    net::TcpStream,
+    process::{Child, ChildStdout, Command, Stdio},
+};
+
+/// The app, running as a separate process.
+struct Server {
+    process: Child,
+    /// What the app prints on stdout (its log), one line at a time.
+    log: Lines<BufReader<ChildStdout>>,
+    /// The address it listens on, such as `127.0.0.1:41234`.
+    addr: String,
+}
+
+impl Server {
+    /// Starts the app on a free port and waits until it's listening.
+    fn start() -> Server {
+        // Cargo builds the app before running these tests, and tells us where
+        // the binary is through this compile-time variable.
+        let mut process = Command::new(env!("CARGO_BIN_EXE_portfolio"))
+            // Port 0 asks the system for any free port, so tests never clash
+            // with each other or with a `cargo run` that's already running.
+            .env("PORTFOLIO_ADDR", "127.0.0.1:0")
+            .env(
+                "PORTFOLIO_CONTENT_DIR",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/content"),
+            )
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut log = BufReader::new(process.stdout.take().unwrap()).lines();
+
+        // The first line says where it listens:
+        // " INFO listening on http://127.0.0.1:41234, content from ..."
+        let first_line = log.next().unwrap().unwrap();
+        let addr = first_line
+            .split("http://")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .unwrap()
+            .to_string();
+        Server { process, log, addr }
+    }
+
+    /// Sends `GET path` and returns the raw response: status line, headers, body.
+    fn get(&self, path: &str) -> String {
+        let mut stream = TcpStream::connect(&self.addr).unwrap();
+        // HTTP/1.1 is plain text. "Connection: close" asks the server to hang
+        // up after answering, so reading "to the end" finishes.
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    /// Kills the app and returns everything it logged after the first line.
+    ///
+    /// Reading the log only once the app is gone means a missing line fails
+    /// the test, instead of the test waiting forever for a line that never comes.
+    fn stop(&mut self) -> String {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        // `by_ref` borrows the line reader instead of using it up.
+        let lines: Vec<String> = self.log.by_ref().map(|line| line.unwrap()).collect();
+        lines.join("\n")
+    }
+}
+
+// `Drop` runs automatically when a value goes away: here, at the end of each
+// test, even one that fails halfway. Without it, a failed test would leave the
+// app running in the background.
+impl Drop for Server {
+    fn drop(&mut self) {
+        // `let _ =` ignores the result: the process may have stopped already.
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+#[test]
+fn each_request_is_logged() {
+    let mut server = Server::start();
+    let response = server.get("/healthz");
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK"),
+        "response was: {response}"
+    );
+
+    let log = server.stop();
+    assert!(log.contains("method=GET uri=/healthz"), "log was: {log}");
+    assert!(log.contains("status=200"), "log was: {log}");
+}

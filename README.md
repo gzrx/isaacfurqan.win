@@ -39,9 +39,12 @@ Read from environment variables at startup. The defaults suit local development.
 |---|---|
 | `src/main.rs` | Starts the server |
 | `src/config.rs` | Settings from environment variables |
-| `src/routes.rs` | Which URL runs which code, plus the tests |
+| `src/logging.rs` | Log setup: one line per request on stdout |
+| `src/routes.rs` | Which URL runs which code |
+| `src/layers.rs` | Middleware that runs around every request |
 | `src/pages.rs` | The HTML pages |
 | `assets/style.css` | The stylesheet (compiled into the binary) |
+| `tests/server.rs` | End-to-end tests: they start the real program and send it requests |
 | `tests/fixtures/` | Test data |
 
 ## Release build
