@@ -1,0 +1,45 @@
+# Dependabot opens pull requests to update our dependencies. CI runs on each
+# one like on any other PR, so an update that breaks the build never reaches main.
+# Docs: https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
+version: 2
+updates:
+  # The crates in Cargo.toml and Cargo.lock.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kuala_Lumpur
+    # Only propose a version once it has been public for 7 days. A hijacked
+    # crate release is usually caught and removed within days, before we'd take
+    # it. Security updates ignore this wait.
+    cooldown:
+      default-days: 7
+    # All minor and patch updates in one PR per week instead of one PR per
+    # crate. Major updates (breaking changes) still get a PR each.
+    groups:
+      crates:
+        update-types: [minor, patch]
+
+  # The actions in .github/workflows/: bumps the pinned commit hash and the
+  # version comment next to it.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Asia/Kuala_Lumpur
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The Rust version in rust-toolchain.toml.
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Asia/Kuala_Lumpur
+    cooldown:
+      default-days: 7
