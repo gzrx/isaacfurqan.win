@@ -17,6 +17,7 @@ use axum::{
 };
 use tower::ServiceBuilder;
 use tower_http::{
+    limit::RequestBodyLimitLayer,
     timeout::TimeoutLayer,
     trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer},
 };
@@ -29,6 +30,14 @@ use tracing::Level;
 /// error instead of waiting forever, and the server stops spending memory and
 /// a connection on a request that won't finish.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The biggest request body (data a visitor sends, such as a form) we accept:
+/// 16 KiB.
+///
+/// No page accepts a body yet, so this is only a guard: nobody can make the
+/// server read megabytes it will throw away. When a form arrives, its route
+/// can allow more.
+const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 
 /// The Content-Security-Policy: where a page may load things from. If someone
 /// ever slips a `<script>` into a page, the browser refuses to run it.
@@ -68,11 +77,20 @@ pub fn wrap(router: Router) -> Router {
             .layer(TimeoutLayer::with_status_code(
                 StatusCode::SERVICE_UNAVAILABLE,
                 REQUEST_TIMEOUT,
-            )),
+            ))
+            // Refuses bodies over MAX_REQUEST_BODY_BYTES with "413 Content Too
+            // Large". A request that announces a bigger size (its Content-Length
+            // header) is refused before anything is read. One that doesn't
+            // announce it is cut off once it passes the limit.
+            .layer(RequestBodyLimitLayer::new(MAX_REQUEST_BODY_BYTES)),
     )
 }
 
 /// Adds the browser security headers to a response.
+///
+/// `<B>` makes the function *generic*: it works for a response with any body
+/// type `B`. We only touch the headers, so the body's type doesn't matter, and
+/// the body-limit layer below wraps bodies in a type of its own.
 ///
 /// `mut response`: we own the response and are allowed to change it.
 /// `headers_mut()` lends us the headers *mutably* (`&mut`): we can change them,
@@ -82,7 +100,7 @@ pub fn wrap(router: Router) -> Router {
 /// Strict-Transport-Security (HSTS, "only ever use HTTPS here") is missing on
 /// purpose: Cloudflare's HTTPS edge sends it, because this app only speaks
 /// plain HTTP to the tunnel.
-async fn security_headers(mut response: Response) -> Response {
+async fn security_headers<B>(mut response: Response<B>) -> Response<B> {
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -110,7 +128,11 @@ async fn security_headers(mut response: Response) -> Response {
 mod tests {
     // Logging is tested in tests/server.rs, against the real program: see the
     // comment there for why an in-process logging test would be flaky.
-    use axum::{body::Body, http::Request, routing::get};
+    use axum::{
+        body::{Body, Bytes},
+        http::Request,
+        routing::{get, post},
+    };
     use tower::ServiceExt;
 
     use super::*;
@@ -126,6 +148,11 @@ mod tests {
                     tokio::time::sleep(Duration::from_secs(60)).await;
                     "too late"
                 }),
+            )
+            // Accepts any body and answers with its size in bytes.
+            .route(
+                "/upload",
+                post(|body: Bytes| async move { body.len().to_string() }),
             );
         wrap(routes)
     }
@@ -172,5 +199,39 @@ mod tests {
             response.headers()[header::X_CONTENT_TYPE_OPTIONS],
             "nosniff"
         );
+    }
+
+    /// A POST to /upload with `size` bytes of body. With `announce_size`, the
+    /// request says its size up front in a Content-Length header, as browsers do.
+    async fn upload(size: usize, announce_size: bool) -> Response {
+        let mut request = Request::post("/upload");
+        if announce_size {
+            request = request.header(header::CONTENT_LENGTH, size);
+        }
+        // `vec![b'x'; size]` is `size` bytes, each the letter x.
+        send(request.body(Body::from(vec![b'x'; size])).unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn a_body_up_to_the_limit_is_accepted() {
+        let response = upload(MAX_REQUEST_BODY_BYTES, true).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_body_over_the_limit_gets_a_413() {
+        // Whether or not the request announces its size.
+        for announce_size in [true, false] {
+            let response = upload(MAX_REQUEST_BODY_BYTES + 1, announce_size).await;
+            assert_eq!(
+                response.status(),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "announce_size: {announce_size}"
+            );
+            assert_eq!(
+                response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+                "nosniff"
+            );
+        }
     }
 }
