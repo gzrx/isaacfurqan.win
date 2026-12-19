@@ -22,3 +22,9 @@ tower-http = { version = "0.7", features = ["fs"] }
 # Security baseline: no `unsafe` blocks anywhere in this crate. The compiler then
 # guarantees our own code has no memory bugs (use-after-free, buffer overflows...).
 unsafe_code = "forbid"
+
+# Only used by `cargo test`, never compiled into the website.
+[dev-dependencies]
+# "util" gives `.oneshot()`: send one request straight into the router, no network.
+# Already in the dependency tree through axum, so this adds no new code to trust.
+tower = { version = "0.5", features = ["util"] }

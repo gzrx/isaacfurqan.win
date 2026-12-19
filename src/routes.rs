@@ -68,3 +68,113 @@ async fn stylesheet() -> impl IntoResponse {
 async fn not_found() -> (StatusCode, Html) {
     (StatusCode::NOT_FOUND, pages::not_found())
 }
+
+// Tests live next to the code they test. `#[cfg(test)]` means this module is
+// compiled only for `cargo test`, never into the real website.
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+        response::Response,
+    };
+    // A trait that adds `.oneshot()` to the router. Traits add methods to types
+    // that already exist; the method is only usable once the trait is imported.
+    use tower::ServiceExt;
+
+    // `super` is the parent module (the routes code above): import all of it.
+    use super::*;
+
+    /// Settings whose content folder is `dir`, relative to the repo root.
+    fn config_with_content(dir: &str) -> Config {
+        Config {
+            addr: "127.0.0.1:0".parse().unwrap(),
+            // `env!` is filled in at compile time with the repo's folder.
+            content_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join(dir),
+        }
+    }
+
+    /// Sends one GET request straight into the router and returns the response.
+    ///
+    /// `unwrap()` means "I'm sure this is Ok; if not, panic". In app code that
+    /// would crash the request, so we avoid it. In a test, a panic simply
+    /// fails the test with a message, which is what we want.
+    async fn get(config: &Config, path: &str) -> Response {
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        router(config).oneshot(request).await.unwrap()
+    }
+
+    /// Reads a whole response body as text.
+    async fn body_text(response: Response) -> String {
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    /// A response header as text, or "" if it's missing.
+    fn header_value(response: &Response, name: header::HeaderName) -> &str {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+    }
+
+    #[tokio::test]
+    async fn healthz_says_ok() {
+        let response = get(&config_with_content("none"), "/healthz").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(body_text(response).await, "ok");
+    }
+
+    #[tokio::test]
+    async fn home_page_greets_the_visitor() {
+        let response = get(&config_with_content("none"), "/").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(header_value(&response, header::CONTENT_TYPE).starts_with("text/html"));
+        let body = body_text(response).await;
+        // The second argument is printed if the test fails, to show what we got.
+        assert!(
+            body.contains("<h1>Hello, I'm Isaac.</h1>"),
+            "body was: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_path_gets_the_404_page() {
+        let response = get(&config_with_content("none"), "/no-such-page").await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(body_text(response).await.contains("Page not found"));
+    }
+
+    #[tokio::test]
+    async fn stylesheet_is_served_as_css() {
+        let response = get(&config_with_content("none"), "/assets/style.css").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            header_value(&response, header::CONTENT_TYPE),
+            "text/css; charset=utf-8"
+        );
+    }
+
+    #[tokio::test]
+    async fn resume_is_served_as_pdf() {
+        let response = get(
+            &config_with_content("tests/fixtures/content"),
+            "/resume.pdf",
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            header_value(&response, header::CONTENT_TYPE),
+            "application/pdf"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_resume_is_a_404() {
+        let response = get(&config_with_content("none"), "/resume.pdf").await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+}
