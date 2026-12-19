@@ -1,0 +1,95 @@
+# Release: turns a version tag such as v0.1.1 into a GitHub Release holding
+# a static Linux binary, its SHA-256 checksum, and a signed build attestation
+# that proves which workflow, commit and tag produced that exact file.
+# Attestations: https://docs.github.com/en/actions/concepts/security/artifact-attestations
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+# Read-only by default, as in ci.yml. Only the release job below gets more.
+permissions:
+  contents: read
+
+# One release run per tag at a time; a second run for the same tag waits
+# instead of racing the first one to create the release.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # First, every check from ci.yml, for exactly this commit. "$/" means "this
+  # repository, at this same commit": unlike "./", it can't pick up a file
+  # that an earlier step changed on the runner's disk.
+  ci:
+    uses: $/.github/workflows/ci.yml
+
+  release:
+    name: build, attest, publish
+    # Runs only if every CI job passed.
+    needs: ci
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    # The only job in this repository with write access, and only these three.
+    permissions:
+      # Create the GitHub Release and upload its files.
+      contents: write # create the release
+      # Ask GitHub for a short-lived identity token (OIDC) that says "the
+      # Release workflow of this repository, running for this tag". Sigstore
+      # turns it into a signing certificate valid for minutes. No signing key
+      # is stored anywhere.
+      id-token: write # sign the attestation (Sigstore, OIDC)
+      # Save the signed attestation in this repository's list of attestations.
+      attestations: write # store the attestation
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      # The tag that started this run, e.g. v0.1.1. The scripts below read it
+      # as an environment variable; a ${{ }} expression pasted straight into a
+      # script could inject shell code.
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, so the next step can check this commit is on main.
+          fetch-depth: 0
+      - run: rustup toolchain install
+      # No cache in this job: the published binary is built from scratch, so
+      # nothing an earlier run saved can end up inside it.
+      - name: Check the tag matches Cargo.toml and is on main
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [[ $TAG != "v$version" ]]; then
+            echo "::error::tag $TAG doesn't match the version in Cargo.toml ($version)"
+            exit 1
+          fi
+          # The site's licence (AGPL) means the code it runs must be public:
+          # only commits that are on main get released.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$TAG points to a commit that isn't on main"
+            exit 1
+          fi
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: Package the binary and its checksum
+        run: |
+          mkdir dist
+          cp "target/$TARGET/release/portfolio" "dist/portfolio-$TARGET"
+          [[ $(file --brief "dist/portfolio-$TARGET") == *static* ]]
+          cd dist
+          sha256sum "portfolio-$TARGET" > "portfolio-$TARGET.sha256"
+          cat "portfolio-$TARGET.sha256"
+      # Signs a statement "this file (by its SHA-256) was built by this
+      # workflow, from this commit, for this tag, on a GitHub-hosted runner"
+      # and stores it with GitHub and in Sigstore's public log.
+      # Anyone can check it: gh attestation verify <file> --repo <owner/repo>
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/portfolio-x86_64-unknown-linux-musl
+      # gh is already on the runner. It creates the release as a draft, uploads
+      # both files, then publishes it, so nobody sees a half-uploaded release.
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$TAG" dist/* --verify-tag --title "$TAG" --generate-notes

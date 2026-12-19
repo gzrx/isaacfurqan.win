@@ -12,6 +12,8 @@ on:
   # a security advisory for a crate we already use can appear any day.
   schedule:
     - cron: "0 1 * * 1"
+  # The release workflow runs these same checks before it builds anything.
+  workflow_call:
 
 # The automatic GITHUB_TOKEN can only read this repository. A job that needs
 # more must ask for it itself, so a compromised step can't push code or
