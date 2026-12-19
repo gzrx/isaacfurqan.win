@@ -8,6 +8,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Also every Monday at 01:00 UTC (09:00 in Malaysia), even with no new commits:
+  # a security advisory for a crate we already use can appear any day.
+  schedule:
+    - cron: "0 1 * * 1"
 
 # The automatic GITHUB_TOKEN can only read this repository. A job that needs
 # more must ask for it itself, so a compromised step can't push code or
@@ -55,6 +59,27 @@ jobs:
       # --locked: use exactly the versions in Cargo.lock, and fail if it would change.
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # A prebuilt cargo-deny, checked against the SHA-256 checksum that
+      # install-action records for it. The pinned action version decides the
+      # cargo-deny version, so Dependabot updates both together.
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-deny
+          # If the tool weren't on install-action's checked list, it would fall
+          # back to other installers. "none" makes that an error instead.
+          fallback: none
+      # Reads deny.toml. --locked: check the versions in Cargo.lock as they are.
+      - run: cargo deny --locked check
 
   build:
     name: musl release build

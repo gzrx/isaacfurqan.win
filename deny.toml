@@ -1,0 +1,64 @@
+# cargo-deny settings: what `cargo deny check` enforces in CI.
+# Four checks: advisories (known security problems), licenses (only licences
+# compatible with this project's AGPL-3.0-or-later), bans (crates we never want)
+# and sources (where crates may come from).
+# Docs: https://embarkstudios.github.io/cargo-deny/checks/index.html
+
+[graph]
+# Only the platforms this program is built for. Crates used only on other
+# systems (Windows, WebAssembly) are left out of every check.
+targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]
+
+[advisories]
+# The RustSec advisory database (https://rustsec.org), the same one cargo-audit
+# reads. A crate with a known vulnerability always fails the check.
+# A version that its author withdrew from crates.io (yanked) fails it too:
+# authors yank for a reason, usually a bug or a security problem.
+yanked = "deny"
+# "Unmaintained" and "unsound" notices fail only for crates we depend on
+# directly (the default). Deeper in the tree we can't swap them out ourselves.
+unmaintained = "workspace"
+unsound = "workspace"
+
+[licenses]
+# The site is AGPL-3.0-or-later, so every dependency's licence must be one the
+# AGPL can include. These are all permissive (or MPL-2.0, which is
+# file-level copyleft and GPL-compatible). Anything else fails the check: GPL-2.0-only,
+# SSPL, proprietary, or no licence at all.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# The list above is a pre-approved set, so a licence no crate uses yet isn't a problem.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Skip our own package: it's AGPL itself, and `publish = false` in Cargo.toml.
+ignore = true
+
+[bans]
+# Two versions of the same crate in the tree: allowed (it happens during
+# upgrades), but printed as a warning so we notice.
+multiple-versions = "warn"
+# A dependency written as version "*" could become anything: refused.
+wildcards = "deny"
+deny = [
+    # The release binary is fully static (musl). OpenSSL is C code that
+    # would have to be linked in; Rust has rustls instead.
+    { crate = "openssl-sys", reason = "keep the static musl build pure Rust; use rustls" },
+]
+
+[sources]
+# Crates may come only from crates.io. A crate from another registry or
+# straight from a git repository fails the check.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
