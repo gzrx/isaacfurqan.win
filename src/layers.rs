@@ -7,15 +7,28 @@
 //! layers make an onion: the request passes through each one on the way in,
 //! and the response passes back through each one on the way out.
 
+use std::time::Duration;
+
 use axum::{
     Router,
-    http::{HeaderValue, header},
+    http::{HeaderValue, StatusCode, header},
     middleware,
     response::Response,
 };
 use tower::ServiceBuilder;
-use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
+use tower_http::{
+    timeout::TimeoutLayer,
+    trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer},
+};
 use tracing::Level;
+
+/// The longest a request may take before the visitor gets an error.
+///
+/// Our pages answer in well under a millisecond, so this only trips when
+/// something is stuck (say, a hung disk read). Then the visitor gets a clear
+/// error instead of waiting forever, and the server stops spending memory and
+/// a connection on a request that won't finish.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The Content-Security-Policy: where a page may load things from. If someone
 /// ever slips a `<script>` into a page, the browser refuses to run it.
@@ -48,7 +61,14 @@ pub fn wrap(router: Router) -> Router {
                     .on_response(DefaultOnResponse::new().level(Level::INFO)),
             )
             // Adds the security headers to every response, error pages included.
-            .layer(middleware::map_response(security_headers)),
+            .layer(middleware::map_response(security_headers))
+            // Gives up on a request after REQUEST_TIMEOUT and answers
+            // "503 Service Unavailable": the server, not the visitor, was too slow.
+            // Inside the headers layer, so that error page gets the headers too.
+            .layer(TimeoutLayer::with_status_code(
+                StatusCode::SERVICE_UNAVAILABLE,
+                REQUEST_TIMEOUT,
+            )),
     )
 }
 
@@ -90,21 +110,34 @@ async fn security_headers(mut response: Response) -> Response {
 mod tests {
     // Logging is tested in tests/server.rs, against the real program: see the
     // comment there for why an in-process logging test would be flaky.
-    use axum::{
-        body::Body,
-        http::{Request, StatusCode},
-        routing::get,
-    };
+    use axum::{body::Body, http::Request, routing::get};
     use tower::ServiceExt;
 
     use super::*;
 
-    /// Sends one GET request to a router with a single route, `/hello`,
-    /// wrapped in our layers.
+    /// A router with made-up routes that exercise each layer, wrapped in our layers.
+    fn test_app() -> Router {
+        let routes = Router::new()
+            .route("/hello", get(|| async { "hi" }))
+            // A handler that takes a minute, far longer than REQUEST_TIMEOUT.
+            .route(
+                "/slow",
+                get(|| async {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    "too late"
+                }),
+            );
+        wrap(routes)
+    }
+
+    /// Sends one request through the layers and returns the response.
+    async fn send(request: Request<Body>) -> Response {
+        test_app().oneshot(request).await.unwrap()
+    }
+
+    /// Sends one GET request.
     async fn get_path(path: &str) -> Response {
-        let app = wrap(Router::new().route("/hello", get(|| async { "hi" })));
-        let request = Request::get(path).body(Body::empty()).unwrap();
-        app.oneshot(request).await.unwrap()
+        send(Request::get(path).body(Body::empty()).unwrap()).await
     }
 
     #[tokio::test]
@@ -125,5 +158,19 @@ mod tests {
             );
             assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
         }
+    }
+
+    // `start_paused` stops Tokio's clock. Whenever every task is waiting on
+    // a timer, Tokio jumps straight to the next one, so the 10-second timeout
+    // fires at once and the test doesn't actually wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_takes_too_long_gets_a_503() {
+        let response = get_path("/slow").await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        // The timeout's error page went through the headers layer too.
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
     }
 }

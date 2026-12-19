@@ -17,8 +17,8 @@ maud = { version = "0.28", features = ["axum"] }
 # "rt-multi-thread" a runtime that uses all CPU cores.
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 # Ready-made HTTP building blocks for axum. "fs" = serving files from disk (ServeFile),
-# "trace" = logging every request (TraceLayer).
-tower-http = { version = "0.7", features = ["fs", "trace"] }
+# "trace" = logging every request (TraceLayer), "timeout" = a time limit per request.
+tower-http = { version = "0.7", features = ["fs", "trace", "timeout"] }
 # Middleware plumbing: `ServiceBuilder` stacks layers in a readable order. Already in
 # the dependency tree through axum, so this adds no new code to trust.
 tower = "0.5"
@@ -39,3 +39,6 @@ unsafe_code = "forbid"
 # Tests also need tower's "util" feature: `.oneshot()` sends one request straight
 # into the router, no network.
 tower = { version = "0.5", features = ["util"] }
+# "test-util" lets a test pause Tokio's clock and skip ahead, so a test of a
+# 10-second timeout finishes instantly.
+tokio = { version = "1", features = ["test-util"] }
