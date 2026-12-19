@@ -7,6 +7,7 @@
 //! - `layers`: middleware that runs around every request
 //! - `rate_limit`: how many requests a visitor may send
 //! - `client_ip`: the visitor's IP address, as Cloudflare passes it on
+//! - `shutdown`: stopping cleanly on SIGTERM or Ctrl+C
 //! - `pages`: the HTML
 
 // `mod x;` tells the compiler "there is a module in src/x.rs". Without
@@ -18,6 +19,7 @@ mod logging;
 mod pages;
 mod rate_limit;
 mod routes;
+mod shutdown;
 
 use std::net::SocketAddr;
 
@@ -40,6 +42,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `from_env` returns `Result<Config, String>`. `?` converts the `String`
     // error into the `Box<dyn Error>` that `main` returns.
     let config = Config::from_env()?;
+    // Catch SIGTERM and Ctrl+C from here on (see shutdown.rs), before the
+    // "listening" line below tells anyone we're ready.
+    let stop = shutdown::on_stop_signal()?;
     let limiter = RateLimiter::default();
     // `tokio::spawn` starts a *task*: async code that runs in the background,
     // next to the server, for as long as the program runs. This one keeps the
@@ -59,7 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.content_dir.display()
     );
 
-    // Serve requests until the process is stopped.
+    // Serve requests until a stop signal arrives.
     // `into_make_service_with_connect_info` attaches each connection's address
     // to its requests (`ConnectInfo`). The rate limiter uses it when there's no
     // Cloudflare header (see client_ip.rs).
@@ -67,6 +72,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    // Once `stop` finishes: stop accepting connections, let the requests in
+    // flight finish, then return here.
+    .with_graceful_shutdown(stop)
     .await?;
+
+    info!("stopped");
     Ok(())
 }

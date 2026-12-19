@@ -14,8 +14,9 @@ axum = "0.8"
 # lets a handler return Maud's `Html` directly as an HTML response.
 maud = { version = "0.28", features = ["axum"] }
 # Async runtime that runs axum. "macros" gives #[tokio::main], "net" the TCP listener,
-# "rt-multi-thread" a runtime that uses all CPU cores, "time" timers and clocks.
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
+# "rt-multi-thread" a runtime that uses all CPU cores, "time" timers and clocks,
+# "signal" catching SIGTERM/Ctrl+C to stop cleanly.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "signal"] }
 # Ready-made HTTP building blocks for axum. "fs" = serving files from disk (ServeFile),
 # "trace" = logging every request (TraceLayer), "timeout" = a time limit per request,
 # "limit" = a size limit on what a visitor may upload.

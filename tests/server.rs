@@ -14,7 +14,9 @@
 use std::{
     io::{BufRead, BufReader, Lines, Read, Write},
     net::TcpStream,
-    process::{Child, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 /// The app, running as a separate process.
@@ -78,6 +80,43 @@ impl Server {
     fn stop(&mut self) -> String {
         let _ = self.process.kill();
         let _ = self.process.wait();
+        self.rest_of_log()
+    }
+
+    /// Asks the app to stop the way systemd does, with SIGTERM, and waits for
+    /// it to exit. Returns its exit status and everything it logged.
+    fn stop_like_systemd(&mut self) -> (ExitStatus, String) {
+        // The standard library can only kill a process outright (SIGKILL).
+        // The `kill` command can send any signal.
+        let sent = Command::new("kill")
+            .args(["-TERM", &self.process.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+        let status = self.wait_at_most(Duration::from_secs(10));
+        (status, self.rest_of_log())
+    }
+
+    /// Waits for the app to exit. Fails the test if that takes longer than
+    /// `limit`, instead of waiting forever.
+    fn wait_at_most(&mut self, limit: Duration) -> ExitStatus {
+        let deadline = Instant::now() + limit;
+        loop {
+            // `try_wait` checks without blocking: `Some(status)` once it exited.
+            if let Some(status) = self.process.try_wait().unwrap() {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the app didn't stop within {limit:?}"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The lines the app logged that haven't been read yet. Call it only once
+    /// the app has exited, or it waits for more.
+    fn rest_of_log(&mut self) -> String {
         // `by_ref` borrows the line reader instead of using it up.
         let lines: Vec<String> = self.log.by_ref().map(|line| line.unwrap()).collect();
         lines.join("\n")
@@ -107,4 +146,21 @@ fn each_request_is_logged() {
     let log = server.stop();
     assert!(log.contains("method=GET uri=/healthz"), "log was: {log}");
     assert!(log.contains("status=200"), "log was: {log}");
+}
+
+#[test]
+fn sigterm_stops_the_app_cleanly() {
+    let mut server = Server::start();
+    let response = server.get("/healthz");
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK"),
+        "response was: {response}"
+    );
+
+    let (status, log) = server.stop_like_systemd();
+    // Exit status 0. A process killed by a signal has no exit code at all,
+    // so `success()` would be false.
+    assert!(status.success(), "exit status: {status}, log: {log}");
+    assert!(log.contains("SIGTERM received"), "log was: {log}");
+    assert!(log.ends_with("stopped"), "log was: {log}");
 }
