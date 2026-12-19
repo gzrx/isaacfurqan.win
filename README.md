@@ -43,6 +43,7 @@ Read from environment variables at startup. The defaults suit local development.
 | `src/routes.rs` | Which URL runs which code |
 | `src/layers.rs` | Middleware that runs around every request: logging, security headers, limits |
 | `src/rate_limit.rs` | The rate limit: a bucket of tokens per visitor |
+| `src/client_ip.rs` | The visitor's IP address, from Cloudflare's `CF-Connecting-IP` header |
 | `src/pages.rs` | The HTML pages |
 | `assets/style.css` | The stylesheet (compiled into the binary) |
 | `tests/server.rs` | End-to-end tests: they start the real program and send it requests |

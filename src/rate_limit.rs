@@ -10,13 +10,13 @@
 
 use std::{
     collections::HashMap,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::IpAddr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use axum::{
-    extract::{ConnectInfo, Request, State},
+    extract::{Request, State},
     http::{StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -25,6 +25,8 @@ use axum::{
 // clock, which tests can pause and move forward.
 use tokio::time::Instant;
 use tracing::warn;
+
+use crate::client_ip::client_ip;
 
 /// How many requests a visitor can make in a quick burst: a full bucket.
 /// A page view is one to three requests (page, stylesheet, icon).
@@ -123,7 +125,9 @@ impl RateLimiter {
 /// to `from_fn_with_state` in layers.rs. `next.run(request)` passes the
 /// request on to the next layer and, in the end, the route.
 pub async fn limit(State(limiter): State<RateLimiter>, request: Request, next: Next) -> Response {
-    let ip = peer_ip(&request);
+    // The visitor's address: Cloudflare's CF-Connecting-IP header, or the
+    // connection's address when there's no Cloudflare (see client_ip.rs).
+    let ip = client_ip(&request);
     if limiter.allow(ip) {
         next.run(request).await
     } else {
@@ -140,22 +144,10 @@ pub async fn limit(State(limiter): State<RateLimiter>, request: Request, next: N
     }
 }
 
-/// The IP address of whatever opened the connection.
-///
-/// `main` serves the app with `into_make_service_with_connect_info`, which
-/// attaches each connection's address to its requests as `ConnectInfo`. Tests
-/// that send requests straight into the router have no connection, so they all
-/// share the "unspecified" address, 0.0.0.0.
-fn peer_ip(request: &Request) -> IpAddr {
-    request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ConnectInfo(addr)| addr.ip())
-        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
-}
-
 #[cfg(test)]
 mod tests {
+    use std::net::Ipv4Addr;
+
     use super::*;
 
     // Addresses from 203.0.113.0/24, a range reserved for documentation.

@@ -6,10 +6,12 @@
 //! - `routes`: which URL runs which code
 //! - `layers`: middleware that runs around every request
 //! - `rate_limit`: how many requests a visitor may send
+//! - `client_ip`: the visitor's IP address, as Cloudflare passes it on
 //! - `pages`: the HTML
 
 // `mod x;` tells the compiler "there is a module in src/x.rs". Without
 // this line the file isn't part of the program at all.
+mod client_ip;
 mod config;
 mod layers;
 mod logging;
@@ -59,7 +61,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Serve requests until the process is stopped.
     // `into_make_service_with_connect_info` attaches each connection's address
-    // to its requests (`ConnectInfo`), which the rate limiter goes by.
+    // to its requests (`ConnectInfo`). The rate limiter uses it when there's no
+    // Cloudflare header (see client_ip.rs).
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
