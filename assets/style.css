@@ -1,0 +1,64 @@
+/* The whole site's styling. Plain CSS: the browser reads this file as is. */
+
+/* Colours as variables, so the dark theme only has to swap these. */
+:root {
+  color-scheme: light dark;
+  --text: #1d1d1f;
+  --muted: #5f6368;
+  --bg: #ffffff;
+  --accent: #0b57d0;
+}
+
+/* Follow the visitor's system setting for dark mode. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e8eaed;
+    --muted: #9aa0a6;
+    --bg: #131314;
+    --accent: #8ab4f8;
+  }
+}
+
+body {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--bg);
+}
+
+a {
+  color: var(--accent);
+}
+
+header nav {
+  display: flex;
+  gap: 1.25rem;
+}
+
+/* The site name on the left, any other links pushed to the right. */
+header nav a:first-child {
+  margin-right: auto;
+  font-weight: 600;
+}
+
+h1 {
+  margin-top: 3rem;
+  font-size: 2rem;
+  line-height: 1.2;
+}
+
+.links {
+  display: flex;
+  gap: 1.25rem;
+  padding: 0;
+  list-style: none;
+}
+
+footer {
+  margin-top: 4rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}

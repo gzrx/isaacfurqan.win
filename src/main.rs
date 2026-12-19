@@ -1,9 +1,14 @@
 //! The portfolio website served at https://isaacfurqan.win.
 //!
-//! The smallest useful web server: one route, `/healthz`, that answers "ok".
-//! The deploy script and monitoring use it to ask "is the app up?".
+//! `main.rs` only starts the server. The rest lives in modules:
+//! - `routes`: which URL runs which code
+//! - `pages`: the HTML
 
-use axum::{Router, routing::get};
+// `mod x;` tells the compiler "there is a module in src/x.rs". Without
+// this line the file isn't part of the program at all.
+mod pages;
+mod routes;
+
 use tokio::net::TcpListener;
 
 // `#[tokio::main]` turns `async fn main` into a normal `fn main` that starts the
@@ -14,9 +19,7 @@ use tokio::net::TcpListener;
 // already taken) ends the program with an error message instead of a panic.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // A Router maps paths to handler functions. `get(...)` = only for GET
-    // (and HEAD) requests; other methods get "405 Method Not Allowed".
-    let app = Router::new().route("/healthz", get(healthz));
+    let app = routes::router();
 
     // 127.0.0.1 is the loopback address: only programs on the same machine
     // can connect. On the VPS the Cloudflare tunnel is the only one that will.
@@ -26,13 +29,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Serve requests until the process is stopped.
     axum::serve(listener, app).await?;
     Ok(())
-}
-
-/// Handler for `GET /healthz`.
-///
-/// A handler is an async function whose return value axum knows how to turn
-/// into an HTTP response. A `&'static str` (text that lives for the whole
-/// program) becomes `200 OK` with a `text/plain` body.
-async fn healthz() -> &'static str {
-    "ok"
 }
