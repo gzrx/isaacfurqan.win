@@ -1,0 +1,80 @@
+# CI: checks every push to main and every pull request.
+# Each job starts on a fresh GitHub-hosted Ubuntu machine and gets the code
+# from this commit; nothing here talks to the live site.
+# Syntax: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The automatic GITHUB_TOKEN can only read this repository. A job that needs
+# more must ask for it itself, so a compromised step can't push code or
+# create releases. Least privilege, set once at the top.
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the run that's still
+# going for the older one: only the newest commit's result matters.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Coloured cargo output in the logs.
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: fmt, clippy, test
+    # A fixed Ubuntu version, not ubuntu-latest, so the machine doesn't change
+    # under us when GitHub moves "latest" to a new release.
+    runs-on: ubuntu-26.04
+    # Kill a stuck job after 15 minutes instead of GitHub's default of 6 hours.
+    timeout-minutes: 15
+    steps:
+      # Third-party code is pinned by full commit hash, not by tag: a tag can be
+      # moved to different code later, a commit hash can't. The comment says
+      # which release the hash is; Dependabot keeps both up to date.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the token in .git/config, where any later step could read it.
+          persist-credentials: false
+      # rustup is already on the runner. This installs the exact version, the
+      # components and the target named in rust-toolchain.toml.
+      - run: rustup toolchain install
+      # Caches ~/.cargo and target/ between runs, keyed on the Rust version and
+      # Cargo.lock, so unchanged dependencies aren't compiled again.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only runs on main may save the cache. Pull requests can still read
+          # it, but can't plant anything in it for later runs.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --check
+      # --locked: use exactly the versions in Cargo.lock, and fail if it would change.
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  build:
+    name: musl release build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The same build that gets deployed, so a change that breaks it is caught
+      # here, not on release day.
+      - run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      # A static binary needs no libraries from the machine it runs on.
+      # `file` says "static-pie linked" for ours; anything else fails the job.
+      - name: Check the binary is statically linked
+        run: |
+          bin=target/x86_64-unknown-linux-musl/release/portfolio
+          file --brief "$bin"
+          [[ $(file --brief "$bin") == *static* ]]
