@@ -2,9 +2,10 @@
 
 use axum::{
     Router,
-    http::{StatusCode, header},
-    response::IntoResponse,
-    routing::get,
+    http::{HeaderValue, StatusCode, header},
+    middleware,
+    response::{IntoResponse, Response},
+    routing::{get, get_service},
 };
 use maud::Html;
 use tower_http::services::ServeFile;
@@ -16,6 +17,13 @@ use crate::{config::Config, pages};
 /// Code-like assets ship *inside* the program: a release is one file, and the
 /// CSS can never be out of step with the HTML that uses it.
 const STYLE_CSS: &str = include_str!("../assets/style.css");
+
+/// How long browsers and Cloudflare may reuse the resume without asking again.
+///
+/// Five minutes: a new resume replaces the file without a release, and should
+/// be live within minutes, with no cache to empty by hand. It's still long
+/// enough for Cloudflare to answer most requests itself.
+const RESUME_CACHE_CONTROL: &str = "public, max-age=300";
 
 /// Builds the router: the table of paths and the handler for each.
 ///
@@ -30,9 +38,13 @@ pub fn router(config: &Config) -> Router {
         // `ServeFile` reads the file on every request and handles the details
         // PDF viewers rely on (content type, Last-Modified, range requests).
         // If the file is missing it answers 404.
-        .route_service(
+        //
+        // `.layer(...)` here wraps this one route only, unlike the layers in
+        // layers.rs that wrap every route.
+        .route(
             "/resume.pdf",
-            ServeFile::new(config.content_dir.join("resume.pdf")),
+            get_service(ServeFile::new(config.content_dir.join("resume.pdf")))
+                .layer(middleware::map_response(cache_resume)),
         )
         // Anything not matched above.
         .fallback(not_found)
@@ -62,6 +74,22 @@ async fn stylesheet() -> impl IntoResponse {
         ],
         STYLE_CSS,
     )
+}
+
+/// Lets browsers and Cloudflare cache the resume, but only a real copy of it.
+///
+/// 200 is the file, 206 a part of it (PDF viewers ask for pieces), and 304
+/// means "the copy you have is still current". A 404 must not be cached: once
+/// the file is uploaded, it should show up straight away.
+async fn cache_resume(mut response: Response) -> Response {
+    let status = response.status();
+    if status.is_success() || status == StatusCode::NOT_MODIFIED {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static(RESUME_CACHE_CONTROL),
+        );
+    }
+    response
 }
 
 /// Fallback for unknown paths: (status code, body) gives a `404` with our page.
@@ -170,11 +198,16 @@ mod tests {
             header_value(&response, header::CONTENT_TYPE),
             "application/pdf"
         );
+        assert_eq!(
+            header_value(&response, header::CACHE_CONTROL),
+            RESUME_CACHE_CONTROL
+        );
     }
 
     #[tokio::test]
-    async fn missing_resume_is_a_404() {
+    async fn missing_resume_is_a_404_that_is_not_cached() {
         let response = get(&config_with_content("none"), "/resume.pdf").await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(header_value(&response, header::CACHE_CONTROL), "");
     }
 }
