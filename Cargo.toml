@@ -10,11 +10,13 @@ publish = false
 # Web framework: routing, handlers, turning return values into HTTP responses.
 axum = "0.8"
 # HTML templates written as Rust code, checked by the compiler. The "axum" feature
-# lets a handler return Maud's `Markup` directly as an HTML response.
+# lets a handler return Maud's `Html` directly as an HTML response.
 maud = { version = "0.28", features = ["axum"] }
 # Async runtime that runs axum. "macros" gives #[tokio::main], "net" the TCP listener,
 # "rt-multi-thread" a runtime that uses all CPU cores.
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+# Ready-made HTTP building blocks for axum. "fs" = serving files from disk (ServeFile).
+tower-http = { version = "0.7", features = ["fs"] }
 
 [lints.rust]
 # Security baseline: no `unsafe` blocks anywhere in this crate. The compiler then

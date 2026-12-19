@@ -7,8 +7,9 @@ use axum::{
     routing::get,
 };
 use maud::Html;
+use tower_http::services::ServeFile;
 
-use crate::pages;
+use crate::{config::Config, pages};
 
 /// The stylesheet, copied into the binary at compile time by `include_str!`.
 ///
@@ -17,11 +18,22 @@ use crate::pages;
 const STYLE_CSS: &str = include_str!("../assets/style.css");
 
 /// Builds the router: the table of paths and the handler for each.
-pub fn router() -> Router {
+///
+/// `config: &Config` borrows the settings: the router only needs to read
+/// them once, while it's being built.
+pub fn router(config: &Config) -> Router {
     Router::new()
         .route("/", get(home))
         .route("/healthz", get(healthz))
         .route("/assets/style.css", get(stylesheet))
+        // Content, unlike code, lives on disk and changes without a new release.
+        // `ServeFile` reads the file on every request and handles the details
+        // PDF viewers rely on (content type, Last-Modified, range requests).
+        // If the file is missing it answers 404.
+        .route_service(
+            "/resume.pdf",
+            ServeFile::new(config.content_dir.join("resume.pdf")),
+        )
         // Anything not matched above.
         .fallback(not_found)
 }

@@ -27,6 +27,7 @@ fn layout(title: &str, content: Html) -> Html {
                 header {
                     nav {
                         a href="/" { "Isaac Furqan" }
+                        a href="/resume.pdf" { "Resume" }
                     }
                 }
                 main { (content) }

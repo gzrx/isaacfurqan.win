@@ -1,1 +1,5 @@
 /target
+
+# Content that is deployed separately, not through git (e.g. resume.pdf).
+# Keep a local copy here for `cargo run`; see README.md.
+/content/
