@@ -2,7 +2,7 @@
 
 The source of my portfolio website, [isaacfurqan.win](https://isaacfurqan.win), written in Rust.
 
-**Status:** MVP in progress, not deployed yet.
+**Status:** live at [isaacfurqan.win](https://isaacfurqan.win) and still under construction. The resume is up; projects and a blog come next.
 
 ## Stack
 - [Axum](https://github.com/tokio-rs/axum) web server on the [Tokio](https://tokio.rs) async runtime
