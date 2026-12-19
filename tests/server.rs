@@ -26,6 +26,8 @@ struct Server {
     log: Lines<BufReader<ChildStdout>>,
     /// The address it listens on, such as `127.0.0.1:41234`.
     addr: String,
+    /// The first line it logged, the one that says where it listens.
+    first_line: String,
 }
 
 impl Server {
@@ -47,7 +49,7 @@ impl Server {
         let mut log = BufReader::new(process.stdout.take().unwrap()).lines();
 
         // The first line says where it listens:
-        // " INFO listening on http://127.0.0.1:41234, content from ..."
+        // " INFO portfolio 0.1.0 listening on http://127.0.0.1:41234, content from ..."
         let first_line = log.next().unwrap().unwrap();
         let addr = first_line
             .split("http://")
@@ -55,7 +57,12 @@ impl Server {
             .and_then(|rest| rest.split(',').next())
             .unwrap()
             .to_string();
-        Server { process, log, addr }
+        Server {
+            process,
+            log,
+            addr,
+            first_line,
+        }
     }
 
     /// Sends `GET path` and returns the raw response: status line, headers, body.
@@ -132,6 +139,18 @@ impl Drop for Server {
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
+}
+
+#[test]
+fn startup_line_names_the_version() {
+    let server = Server::start();
+    // Cargo sets CARGO_PKG_VERSION for the tests too, from the same Cargo.toml.
+    let expected = concat!("portfolio ", env!("CARGO_PKG_VERSION"), " listening on");
+    assert!(
+        server.first_line.contains(expected),
+        "first line was: {}",
+        server.first_line
+    );
 }
 
 #[test]

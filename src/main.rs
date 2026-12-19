@@ -58,8 +58,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(config.addr).await?;
     // `info!` works like `println!`, but goes through the logger: the line gets
     // a level (INFO), and a timestamp when it isn't going to the journal.
+    //
+    // `env!` is filled in by the compiler, not when the program runs: Cargo
+    // passes the `version` from Cargo.toml as CARGO_PKG_VERSION. So the journal
+    // says which version started, which helps after a deploy or a rollback.
     info!(
-        "listening on http://{}, content from {}",
+        "portfolio {} listening on http://{}, content from {}",
+        env!("CARGO_PKG_VERSION"),
         listener.local_addr()?,
         config.content_dir.display()
     );
