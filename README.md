@@ -2,7 +2,7 @@
 
 The source of my portfolio website, [isaacfurqan.win](https://isaacfurqan.win), written in Rust.
 
-**Status:** live at [isaacfurqan.win](https://isaacfurqan.win) and still under construction. The resume is up; projects and a blog come next.
+**Status:** live at [isaacfurqan.win](https://isaacfurqan.win) and still under construction. The resume and the blog are up; projects come next.
 
 ## Stack
 - [Axum](https://github.com/tokio-rs/axum) web server on the [Tokio](https://tokio.rs) async runtime
@@ -20,10 +20,12 @@ cargo clippy --all-targets -- -D warnings   # lints; must be clean
 cargo fmt                                   # format the code
 ```
 
-The resume PDF isn't in git. For `/resume.pdf` to work locally, put a copy at `content/resume.pdf` (the folder is git-ignored):
+The resume and the blog posts aren't in git: they're content, read from the content folder (`content/` by default, git-ignored). The app needs a `posts` folder in it, even an empty one, and stops with an error if there's none:
 
 ```sh
-mkdir -p content && cp <resume repo>/out/web.pdf content/resume.pdf
+mkdir -p content/posts                                  # an empty blog
+cp <resume repo>/out/web.pdf content/resume.pdf         # for /resume.pdf
+PORTFOLIO_CONTENT_DIR=tests/fixtures/content cargo run  # or: the test resume and test posts
 ```
 
 ## Settings
@@ -32,16 +34,46 @@ Read from environment variables at startup. The defaults suit local development.
 | Variable | Default | What it sets |
 |---|---|---|
 | `PORTFOLIO_ADDR` | `127.0.0.1:8080` | The address and port to listen on |
-| `PORTFOLIO_CONTENT_DIR` | `content` | The folder with content that isn't in git (`resume.pdf`) |
+| `PORTFOLIO_CONTENT_DIR` | `content` | The folder with content that isn't in git: `resume.pdf` and the blog posts in `posts/` |
 | `PORTFOLIO_SHOW_DRAFTS` | `0` | `1` shows draft blog posts, to preview one locally |
 
 ## Writing a post
-Posts are Markdown files in `posts/`, listed in `src/posts.rs`; `posts/sample-post.md` shows the format. Preview drafts with `PORTFOLIO_SHOW_DRAFTS=1 cargo run`. A post goes live with the next release.
+Posts aren't in this repo. Like the resume, they're content: the app reads every `posts/<slug>.md` in its content folder once, at startup. Publishing a post needs a restart, not a release. [`tests/fixtures/content/posts/sample-post.md`](tests/fixtures/content/posts/sample-post.md) shows the format:
+
+```text
++++
+title = "The title"
+date = 2026-12-21
+summary = "One sentence for the post list and the feed."
+draft = true
++++
+
+The post, in Markdown.
+```
+
+- **The file name is the slug:** `posts/my-first-post.md` is published at `/blog/my-first-post`. Only a–z, 0–9 and `-` are allowed. The slug is also the post's ID in the feed, so never rename a published post: the old address would answer 404, and feed readers would see a new post.
+- **Settings,** in TOML between two `+++` lines:
+  - `title`: required.
+  - `date`: required. A TOML date without quotes (`2026-12-21`); a time of day, or a day that doesn't exist, is refused.
+  - `summary`: optional. One sentence for the post list and the feed.
+  - `draft = true`: optional. A draft isn't listed or in the feed, and its address answers 404, unless `PORTFOLIO_SHOW_DRAFTS=1`.
+  - Any other setting is an error, so a typo can't go unnoticed.
+- **Markdown:** CommonMark, plus tables, strikethrough and footnotes. The title is the page's heading, so headings inside a post start at `##`. Raw HTML shows up as text; it's never passed through. Code blocks get a `language-x` class, with no highlighting.
+- **Only `<slug>.md` plain files** belong in the folder. Any other file, a folder or a symlink stops the app with an error that names it, and so does a broken post. An empty folder is an empty blog.
+
+Check and preview a folder of posts:
+
+```sh
+cargo run -- check-posts path/to/posts                          # check every post in it
+PORTFOLIO_CONTENT_DIR=path/to PORTFOLIO_SHOW_DRAFTS=1 cargo run  # preview them, drafts included
+```
+
+`check-posts` uses the same code as the site. It prints the slug of each post the live site would show on stdout, and a summary on stderr. If a post is broken, it names the file and exits with 1.
 
 ## Where things are
 | Path | What |
 |---|---|
-| `src/main.rs` | Starts the server |
+| `src/main.rs` | Reads the command line, then starts the server or runs `check-posts` |
 | `src/config.rs` | Settings from environment variables |
 | `src/logging.rs` | Log setup: one line per request on stdout |
 | `src/routes.rs` | Which URL runs which code |
@@ -50,13 +82,12 @@ Posts are Markdown files in `posts/`, listed in `src/posts.rs`; `posts/sample-po
 | `src/client_ip.rs` | The visitor's IP address, from Cloudflare's `CF-Connecting-IP` header |
 | `src/shutdown.rs` | Stopping cleanly on SIGTERM (systemd) or Ctrl+C |
 | `src/pages.rs` | The HTML pages |
-| `src/posts.rs` | Blog posts: reading `posts/*.md` and their settings |
+| `src/posts.rs` | Blog posts: reading `posts/*.md` from the content folder, and their settings |
 | `src/markdown.rs` | Turning a post's Markdown into HTML |
-| `posts/` | The blog posts |
 | `assets/style.css` | The stylesheet (compiled into the binary, served at an address with a fingerprint of its contents) |
 | `src/assets.rs` | The stylesheet's fingerprinted address |
 | `tests/server.rs` | End-to-end tests: they start the real program and send it requests |
-| `tests/fixtures/` | Test data |
+| `tests/fixtures/` | Test data: a content folder with a test resume and two posts, and a broken post |
 
 ## Release build
 The server runs a fully static Linux binary, so it doesn't depend on the server's C library version:
