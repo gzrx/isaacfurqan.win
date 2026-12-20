@@ -20,6 +20,8 @@
 use serde::Deserialize;
 use toml::value::Date;
 
+use crate::markdown;
+
 /// Every post: its slug (the last part of its URL) and the file's text.
 ///
 /// `include_str!` copies each file into the program at compile time, so a
@@ -53,8 +55,8 @@ pub struct Post {
     pub summary: Option<String>,
     /// A draft isn't shown on the live site.
     pub draft: bool,
-    /// The post itself, still in Markdown.
-    pub markdown: &'static str,
+    /// The post itself, turned from Markdown into HTML once, at startup.
+    pub html: String,
 }
 
 /// The settings at the top of a post file, exactly as they're written there.
@@ -129,7 +131,7 @@ fn parse(slug: &'static str, text: &'static str) -> Result<Post, String> {
         date: settings.date,
         summary: settings.summary,
         draft: settings.draft,
-        markdown,
+        html: markdown::to_html(markdown),
     })
 }
 
@@ -206,7 +208,7 @@ mod tests {
         assert_eq!(post.date.to_string(), "2026-12-20");
         assert_eq!(post.summary.as_deref(), Some("Short."));
         assert!(post.draft);
-        assert_eq!(post.markdown, "\nThe *post*.\n");
+        assert_eq!(post.html, "<p>The <em>post</em>.</p>\n");
     }
 
     #[test]

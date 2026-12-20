@@ -8,6 +8,7 @@
 //! - `rate_limit`: how many requests a visitor may send
 //! - `client_ip`: the visitor's IP address, as Cloudflare passes it on
 //! - `shutdown`: stopping cleanly on SIGTERM or Ctrl+C
+//! - `markdown`: turning a post's Markdown into HTML
 //! - `pages`: the HTML
 //! - `posts`: the blog posts, read from `posts/`
 
@@ -17,6 +18,7 @@ mod client_ip;
 mod config;
 mod layers;
 mod logging;
+mod markdown;
 mod pages;
 mod posts;
 mod rate_limit;

@@ -36,6 +36,9 @@ serde = { version = "1", features = ["derive"] }
 # Reads the settings at the top of each blog post, written in TOML like this file.
 # Default features off: we only read TOML ("parse", "serde"), never write it.
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+# Turns a post's Markdown into HTML: the parser rustdoc and mdBook use. Default
+# features off: "html" is the HTML writer; the rest is its command-line tool.
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 [lints.rust]
 # Security baseline: no `unsafe` blocks anywhere in this crate. The compiler then
