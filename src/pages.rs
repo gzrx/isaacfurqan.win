@@ -24,6 +24,8 @@ fn layout(title: &str, content: Html) -> Html {
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) }
                 link rel="stylesheet" href="/assets/style.css";
+                // Lets browsers and feed readers find the blog's feed from any page.
+                link rel="alternate" type="application/atom+xml" title="Blog | Isaac Furqan" href="/blog/feed.xml";
             }
             body {
                 header {
