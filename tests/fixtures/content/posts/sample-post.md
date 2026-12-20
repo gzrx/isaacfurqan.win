@@ -5,13 +5,13 @@ summary = "A placeholder that shows how a post is written. Not a real post."
 draft = true
 +++
 
-**This is a sample, not a real post.** It's a draft, so the live site never
-shows it. It's here to show the format, and the tests read it.
+**This is a sample, not a real post.** It's a draft, so the site hides it
+unless drafts are shown. It's here to show the format, and the tests read it.
 
 ## Writing a post
 
-Each post is one Markdown file in `posts/`, listed in `src/posts.rs`. Its
-file name becomes its address: `posts/my-first-post.md` is published at
+Each post is one Markdown file in the `posts` folder of the content folder.
+Its file name becomes its address: `posts/my-first-post.md` is published at
 `/blog/my-first-post`.
 
 The settings at the top go between two `+++` lines:

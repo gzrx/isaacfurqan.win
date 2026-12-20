@@ -1,8 +1,9 @@
-//! Blog posts: Markdown files in `posts/`, built into the program.
+//! Blog posts: Markdown files read from the content folder at startup.
 //!
-//! Each post is one file, `posts/<slug>.md`. It starts with a few settings,
-//! the *front matter*, between two `+++` lines. They're written in TOML, the
-//! same format as Cargo.toml. The post itself follows, in Markdown:
+//! Each post is one file, `<content folder>/posts/<slug>.md`. It starts with
+//! a few settings, the *front matter*, between two `+++` lines. They're
+//! written in TOML, the same format as Cargo.toml. The post itself follows,
+//! in Markdown:
 //!
 //! ```text
 //! +++
@@ -14,34 +15,28 @@
 //! The post, in Markdown.
 //! ```
 //!
-//! The files are compiled into the program, like the stylesheet. So a post
-//! goes live with a release, after CI has checked that it reads correctly.
+//! Posts aren't part of the program. They're content, like the resume, so a
+//! new post doesn't need a new release. The app reads them once, at
+//! startup: a broken post stops it with a message that names the file,
+//! instead of failing a visitor's request later.
+
+use std::{fs, path::Path};
 
 use serde::Deserialize;
 use toml::value::Date;
 
 use crate::markdown;
 
-/// Every post: its slug (the last part of its URL) and the file's text.
-///
-/// `include_str!` copies each file into the program at compile time, so a
-/// misspelt file name is a build error. To add a post, put its file in
-/// `posts/` and add a line here. A test fails if a file is missing from
-/// this list.
-const POST_FILES: &[(&str, &str)] = &[
-    ("hello-world", include_str!("../posts/hello-world.md")),
-    ("sample-post", include_str!("../posts/sample-post.md")),
-];
-
 /// A blog post, read from its file.
 #[derive(Debug)]
 pub struct Post {
-    /// The last part of the post's URL, `/blog/<slug>`: the file's name.
+    /// The last part of the post's URL, `/blog/<slug>`: the file's name
+    /// without `.md`.
     ///
-    /// `&'static str` is borrowed text that lives as long as the program.
-    /// The slugs and the post files are baked into the program, so they
-    /// never go away and we never have to copy them.
-    pub slug: &'static str,
+    /// A `String`, not a `&str`: the post owns its slug. It comes from a
+    /// file name read at startup, which is gone once the folder has been
+    /// read, so there's nothing that lives long enough to borrow it from.
+    pub slug: String,
     pub title: String,
     /// The day the post was published.
     pub date: Date,
@@ -75,35 +70,101 @@ struct FrontMatter {
     draft: bool,
 }
 
-/// Reads every post, newest first.
+/// Reads every post in the folder `dir`, newest first.
 ///
-/// Called once at startup: a broken post stops the app with a clear message,
-/// instead of failing a visitor's request later. CI runs the same check.
-pub fn load_all() -> Result<Vec<Post>, String> {
-    load(POST_FILES)
+/// The folder must exist. A missing folder is an error, not an empty blog:
+/// otherwise a typo in the settings, or posts that were never published,
+/// would quietly empty the blog. An empty folder is fine, and the blog then
+/// says "No posts yet."
+///
+/// Only `<slug>.md` files belong in the folder. Anything else is an error
+/// that names it, rather than something skipped without a word: a file named
+/// `My-Post.md` or `post.txt` would otherwise just never show up. Folders
+/// and symlinks are errors too, because posts are plain files, and a symlink
+/// could point anywhere on the server.
+pub fn load_dir(dir: &Path) -> Result<Vec<Post>, String> {
+    // A path doesn't have to be valid UTF-8, so it can't go into a message
+    // as it is. `display()` gives a printable version.
+    let folder = dir.display();
+
+    // `read_dir` lists the folder. It fails if the folder is missing or
+    // can't be read, and `map_err` turns its `io::Error` into our message.
+    // Each entry it lists can fail on its own too, hence the second `?`.
+    let mut entries = Vec::new();
+    for entry in
+        fs::read_dir(dir).map_err(|err| format!("{folder}: can't read the posts folder: {err}"))?
+    {
+        entries.push(entry.map_err(|err| format!("{folder}: {err}"))?);
+    }
+    // The system lists a folder in no particular order. Sorting by name
+    // means that with two bad files, the error is the same on every run.
+    entries.sort_by_key(|entry| entry.file_name());
+
+    let mut posts = Vec::new();
+    for entry in entries {
+        let path = entry.path();
+        // Every error from here on starts with the file's path.
+        let file = path.display();
+        // `into_string` gives the name as a `String`, or fails if it isn't
+        // valid UTF-8 (`_` ignores what it gives back then).
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| format!("{file}: a post's file name must be plain text"))?;
+        // `let ... else`: if the pattern doesn't match (the name doesn't end
+        // in ".md", so `strip_suffix` gives `None`), run the `else` block,
+        // which has to leave the function. Otherwise `slug` is the name
+        // without ".md".
+        let Some(slug) = name.strip_suffix(".md") else {
+            return Err(format!(
+                "{file}: only <slug>.md files belong in the posts folder"
+            ));
+        };
+        // `file_type` describes the entry itself: for a symlink, it says
+        // "symlink" instead of following it to what it points at.
+        let kind = entry.file_type().map_err(|err| format!("{file}: {err}"))?;
+        if !kind.is_file() {
+            return Err(format!(
+                "{file}: not a plain file (folders and symlinks aren't posts)"
+            ));
+        }
+        let text = fs::read_to_string(&path).map_err(|err| format!("{file}: {err}"))?;
+        posts.push(parse(slug, &text).map_err(|err| format!("{file}: {err}"))?);
+    }
+    sort_newest_first(&mut posts);
+    Ok(posts)
 }
 
-/// Reads the given post files, newest first. Separate from `load_all` so the
-/// tests can feed it posts of their own.
-pub fn load(files: &[(&'static str, &'static str)]) -> Result<Vec<Post>, String> {
+/// Reads posts from `(slug, text)` pairs, newest first, as if they were
+/// files in `posts/`. Only the tests use it, to make up posts of their
+/// own: `#[cfg(test)]` leaves it out of the real program.
+#[cfg(test)]
+pub fn load(files: &[(&str, &str)]) -> Result<Vec<Post>, String> {
     let mut posts = Vec::new();
     // `&(slug, text)` takes the tuple apart. The `&` is there because
     // iterating over a slice gives references to its items.
     for &(slug, text) in files {
-        posts.push(parse(slug, text)?);
+        posts.push(parse(slug, text).map_err(|err| format!("posts/{slug}.md: {err}"))?);
     }
-    // Newest first. Two posts from the same day go in slug order, so the
-    // order is the same on every run. `b.date.cmp(&a.date)` (b before a)
-    // sorts in reverse; `then` only matters when the dates are equal.
-    posts.sort_by(|a, b| b.date.cmp(&a.date).then(a.slug.cmp(b.slug)));
+    sort_newest_first(&mut posts);
     Ok(posts)
+}
+
+/// Newest first. Two posts from the same day go in slug order, so the
+/// order is the same on every run. `b.date.cmp(&a.date)` (b before a)
+/// sorts in reverse; `then` only matters when the dates are equal.
+///
+/// `&mut [Post]` borrows the list so we can reorder it in place. A
+/// `&mut Vec<Post>` turns into one automatically.
+fn sort_newest_first(posts: &mut [Post]) {
+    posts.sort_by(|a, b| b.date.cmp(&a.date).then(a.slug.cmp(&b.slug)));
 }
 
 /// The posts the site shows, newest first, shared by every request.
 ///
 /// Drafts are left out when it's built, unless they're asked for. So the
-/// post list, the post pages and (later) the feed all see the same posts, and
-/// no page can show a draft by forgetting to check.
+/// post list, the post pages and the feed all see the same posts, and no
+/// page can show a draft by forgetting to check.
 pub struct Blog {
     // Private: other modules read the posts through the methods below, so
     // nothing outside this file can add or remove one.
@@ -137,28 +198,29 @@ impl Blog {
     }
 }
 
-/// Reads one post file.
-fn parse(slug: &'static str, text: &'static str) -> Result<Post, String> {
-    // Every error names the file, so the message says where to look.
-    let file = format!("posts/{slug}.md");
+/// Reads one post from its slug and its text.
+///
+/// The errors don't name the file: the caller knows where the text came
+/// from, and adds that in front.
+fn parse(slug: &str, text: &str) -> Result<Post, String> {
     if !is_valid_slug(slug) {
-        return Err(format!(
-            "{file}: a post's file name may only use a-z, 0-9 and -"
+        return Err(String::from(
+            "a post's file name may only use a-z, 0-9 and -, then .md",
         ));
     }
     // `ok_or_else` turns `None` into an `Err` with our message.
     let (front_matter, markdown) = split_front_matter(text).ok_or_else(|| {
-        format!("{file}: must start with a +++ line, then the settings, then another +++ line")
+        String::from("must start with a +++ line, then the settings, then another +++ line")
     })?;
     // `toml::from_str` needs to know what to fill: the type annotation on
     // `settings` tells it. Its error message names the line and the problem.
-    let settings: FrontMatter =
-        toml::from_str(front_matter).map_err(|err| format!("{file}: {err}"))?;
+    let settings: FrontMatter = toml::from_str(front_matter).map_err(|err| err.to_string())?;
     if settings.title.trim().is_empty() {
-        return Err(format!("{file}: the title is empty"));
+        return Err(String::from("the title is empty"));
     }
     Ok(Post {
-        slug,
+        // `to_string` copies the borrowed slug into a `String` the post owns.
+        slug: slug.to_string(),
         title: settings.title,
         date: settings.date,
         summary: settings.summary,
@@ -171,8 +233,7 @@ fn parse(slug: &'static str, text: &'static str) -> Result<Post, String> {
 /// doesn't start with the `+++` lines.
 ///
 /// No new text is made: both parts are *slices*, views into `text`. Rust
-/// works out that they live as long as `text` does (lifetime elision), so
-/// slices of a `&'static str` are `&'static str` too.
+/// works out that they live as long as `text` does (lifetime elision).
 fn split_front_matter(text: &str) -> Option<(&str, &str)> {
     // `?` works on `Option` too: if `strip_prefix` gives `None` (the text
     // doesn't start with "+++"), return `None` right away.
@@ -190,45 +251,144 @@ fn is_valid_slug(slug: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::{env, os::unix::fs::symlink, path::PathBuf, process};
 
     use super::*;
 
     /// A post file with the given settings and a one-line body.
+    fn post_file(settings: &str) -> String {
+        format!("+++\n{settings}\n+++\n\nHello.\n")
+    }
+
+    /// A new, empty folder for one test, removed when the test ends.
     ///
-    /// `String::leak` turns a `String` into a `&'static str` by never freeing
-    /// it, as if it were baked into the program. Fine in a test, which ends
-    /// soon. In the app it would slowly eat memory.
-    fn post_file(settings: &str) -> &'static str {
-        format!("+++\n{settings}\n+++\n\nHello.\n").leak()
+    /// A *tuple struct*: one unnamed field, read as `.0`.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        /// `name` keeps the tests apart, and the process id keeps two
+        /// `cargo test` runs at the same time apart.
+        fn new(name: &str) -> TempDir {
+            let path = env::temp_dir().join(format!("portfolio-test-{}-{name}", process::id()));
+            fs::create_dir_all(&path).unwrap();
+            TempDir(path)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            fs::write(self.0.join(name), text).unwrap();
+        }
+    }
+
+    // `Drop` runs when a `TempDir` goes away, at the end of the test, even
+    // one that fails halfway.
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The sample post the tests read, `tests/fixtures/content/posts/`.
+    fn fixture_posts() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/content/posts")
     }
 
     #[test]
-    fn every_post_in_the_repo_loads() {
-        // The real posts. If one is broken, this fails in CI, long before
-        // a release could fail to start on the server.
-        let posts = load_all().unwrap();
-        assert_eq!(posts.len(), POST_FILES.len());
+    fn the_sample_post_loads() {
+        let posts = load_dir(&fixture_posts()).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].slug, "sample-post");
+        assert!(posts[0].draft);
     }
 
     #[test]
-    fn every_file_in_posts_is_listed() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("posts");
-        for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            // Only Markdown files are posts.
-            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
-                continue;
-            }
-            let file_text = fs::read_to_string(&path).unwrap();
-            let slug = path.file_stem().unwrap().to_str().unwrap();
-            // Listed under its own file name, with that file's text.
+    fn posts_in_a_folder_are_read_newest_first() {
+        let dir = TempDir::new("two-posts");
+        dir.write(
+            "older.md",
+            &post_file("title = \"Older\"\ndate = 2025-01-01"),
+        );
+        dir.write(
+            "newer.md",
+            &post_file("title = \"Newer\"\ndate = 2026-12-21"),
+        );
+        let posts = load_dir(&dir.0).unwrap();
+        let slugs: Vec<&str> = posts.iter().map(|post| post.slug.as_str()).collect();
+        assert_eq!(slugs, ["newer", "older"]);
+        assert_eq!(posts[1].title, "Older");
+    }
+
+    #[test]
+    fn an_empty_folder_is_an_empty_blog() {
+        let dir = TempDir::new("empty");
+        assert!(load_dir(&dir.0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_missing_folder_is_an_error_that_names_it() {
+        let dir = TempDir::new("missing");
+        let missing = dir.0.join("posts");
+        let error = load_dir(&missing).unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "{}: can't read the posts folder",
+                missing.display()
+            )),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn anything_but_a_slug_md_file_is_an_error_that_names_it() {
+        // `enumerate` counts along, to give each case its own folder.
+        for (i, name) in [
+            "notes.txt",
+            "no-extension",
+            "README.md",
+            "My-Post.md",
+            ".hidden.md",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = TempDir::new(&format!("bad-name-{i}"));
+            dir.write(name, &post_file("title = \"Hi\"\ndate = 2026-12-20"));
+            let error = load_dir(&dir.0).unwrap_err();
+            let file = dir.0.join(name);
             assert!(
-                POST_FILES.contains(&(slug, file_text.as_str())),
-                "{} is missing from POST_FILES in src/posts.rs, or listed under another slug",
-                path.display()
+                error.starts_with(&format!("{}: ", file.display())),
+                "{name}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn folders_and_symlinks_are_errors_even_with_a_good_name() {
+        let dir = TempDir::new("folder");
+        fs::create_dir(dir.0.join("folder.md")).unwrap();
+        let error = load_dir(&dir.0).unwrap_err();
+        assert!(error.contains("folder.md: not a plain file"), "{error}");
+
+        // A symlink to a good post is refused too.
+        let dir = TempDir::new("symlink");
+        symlink(
+            fixture_posts().join("sample-post.md"),
+            dir.0.join("link.md"),
+        )
+        .unwrap();
+        let error = load_dir(&dir.0).unwrap_err();
+        assert!(error.contains("link.md: not a plain file"), "{error}");
+    }
+
+    #[test]
+    fn a_broken_post_in_a_folder_is_an_error_that_names_it() {
+        let dir = TempDir::new("broken");
+        dir.write("broken.md", "No settings at all.\n");
+        let error = load_dir(&dir.0).unwrap_err();
+        let file = dir.0.join("broken.md");
+        assert!(
+            error.starts_with(&format!("{}: must start with a +++ line", file.display())),
+            "{error}"
+        );
     }
 
     #[test]
@@ -245,7 +405,7 @@ mod tests {
 
     #[test]
     fn summary_and_draft_may_be_left_out() {
-        let post = parse("hi", post_file("title = \"Hi\"\ndate = 2026-12-20")).unwrap();
+        let post = parse("hi", &post_file("title = \"Hi\"\ndate = 2026-12-20")).unwrap();
         assert_eq!(post.summary, None);
         assert!(!post.draft);
     }
@@ -266,7 +426,7 @@ mod tests {
             // An empty title.
             "title = \" \"\ndate = 2026-12-20",
         ] {
-            let error = parse("hi", post_file(settings)).unwrap_err();
+            let error = load(&[("hi", post_file(settings).as_str())]).unwrap_err();
             assert!(
                 error.starts_with("posts/hi.md: "),
                 "{settings:?} gave: {error}"
@@ -285,19 +445,22 @@ mod tests {
     #[test]
     fn slugs_only_use_lowercase_letters_digits_and_dashes() {
         assert!(is_valid_slug("my-2nd-post"));
-        for slug in ["", "My-Post", "my post", "a/b", "..", "café"] {
+        for slug in ["", "My-Post", "my post", "a/b", "..", "café", ".hidden"] {
             assert!(!is_valid_slug(slug), "{slug:?}");
-            assert!(parse(slug, post_file("title = \"Hi\"\ndate = 2026-12-20")).is_err());
+            assert!(parse(slug, &post_file("title = \"Hi\"\ndate = 2026-12-20")).is_err());
         }
     }
 
     /// A published post and a draft.
     fn one_post_and_one_draft() -> Vec<Post> {
         load(&[
-            ("public", post_file("title = \"Public\"\ndate = 2026-12-20")),
+            (
+                "public",
+                post_file("title = \"Public\"\ndate = 2026-12-20").as_str(),
+            ),
             (
                 "unfinished",
-                post_file("title = \"Unfinished\"\ndate = 2026-12-21\ndraft = true"),
+                post_file("title = \"Unfinished\"\ndate = 2026-12-21\ndraft = true").as_str(),
             ),
         ])
         .unwrap()
@@ -325,12 +488,21 @@ mod tests {
     #[test]
     fn newest_post_comes_first_and_same_day_posts_go_by_slug() {
         let posts = load(&[
-            ("old", post_file("title = \"Old\"\ndate = 2025-01-01")),
-            ("b-new", post_file("title = \"B\"\ndate = 2026-12-20")),
-            ("a-new", post_file("title = \"A\"\ndate = 2026-12-20")),
+            (
+                "old",
+                post_file("title = \"Old\"\ndate = 2025-01-01").as_str(),
+            ),
+            (
+                "b-new",
+                post_file("title = \"B\"\ndate = 2026-12-20").as_str(),
+            ),
+            (
+                "a-new",
+                post_file("title = \"A\"\ndate = 2026-12-20").as_str(),
+            ),
         ])
         .unwrap();
-        let slugs: Vec<&str> = posts.iter().map(|post| post.slug).collect();
+        let slugs: Vec<&str> = posts.iter().map(|post| post.slug.as_str()).collect();
         assert_eq!(slugs, ["a-new", "b-new", "old"]);
     }
 }

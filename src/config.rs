@@ -10,7 +10,8 @@ use std::{env, net::SocketAddr, path::PathBuf};
 pub struct Config {
     /// Where to listen. `PORTFOLIO_ADDR`, default `127.0.0.1:8080`.
     pub addr: SocketAddr,
-    /// Folder with content that isn't in git, such as the resume PDF.
+    /// Folder with content that isn't in git: the resume PDF, and the blog
+    /// posts in its `posts` folder.
     /// `PORTFOLIO_CONTENT_DIR`, default `content` (relative to where the app is started).
     pub content_dir: PathBuf,
     /// Whether draft blog posts are shown. `PORTFOLIO_SHOW_DRAFTS=1` on the

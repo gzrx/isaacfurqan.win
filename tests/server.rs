@@ -14,10 +14,47 @@
 use std::{
     io::{BufRead, BufReader, Lines, Read, Write},
     net::TcpStream,
-    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
+    process::{Child, ChildStdout, Command, ExitStatus, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
+
+/// The content folder the tests use: a test resume and the sample post.
+const FIXTURE_CONTENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/content");
+
+/// Waits for a process to exit. If it takes longer than `limit`, kills it and
+/// fails the test, instead of waiting forever. Killing it first matters: a
+/// process left running would keep `cargo test`'s output open, and the test
+/// run would hang.
+fn wait_at_most(process: &mut Child, limit: Duration) -> ExitStatus {
+    let deadline = Instant::now() + limit;
+    loop {
+        // `try_wait` checks without blocking: `Some(status)` once it exited.
+        if let Some(status) = process.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() >= deadline {
+            let _ = process.kill();
+            panic!("the app didn't stop within {limit:?}");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Runs the app with these settings and expects it to exit by itself, within
+/// 10 s. Returns its exit status and everything it printed.
+fn run_to_exit(settings: &[(&str, &str)]) -> Output {
+    let mut process = Command::new(env!("CARGO_BIN_EXE_portfolio"))
+        .env("PORTFOLIO_ADDR", "127.0.0.1:0")
+        .envs(settings.iter().copied())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_at_most(&mut process, Duration::from_secs(10));
+    // The app has exited: this collects what's left in its output pipes.
+    process.wait_with_output().unwrap()
+}
 
 /// The app, running as a separate process.
 struct Server {
@@ -33,16 +70,20 @@ struct Server {
 impl Server {
     /// Starts the app on a free port and waits until it's listening.
     fn start() -> Server {
+        Server::start_with(&[])
+    }
+
+    /// The same, with extra settings (environment variables).
+    fn start_with(settings: &[(&str, &str)]) -> Server {
         // Cargo builds the app before running these tests, and tells us where
         // the binary is through this compile-time variable.
         let mut process = Command::new(env!("CARGO_BIN_EXE_portfolio"))
             // Port 0 asks the system for any free port, so tests never clash
             // with each other or with a `cargo run` that's already running.
             .env("PORTFOLIO_ADDR", "127.0.0.1:0")
-            .env(
-                "PORTFOLIO_CONTENT_DIR",
-                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/content"),
-            )
+            .env("PORTFOLIO_CONTENT_DIR", FIXTURE_CONTENT)
+            // `iter().copied()` hands over each pair by value, as `envs` wants.
+            .envs(settings.iter().copied())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -104,21 +145,9 @@ impl Server {
         (status, self.rest_of_log())
     }
 
-    /// Waits for the app to exit. Fails the test if that takes longer than
-    /// `limit`, instead of waiting forever.
+    /// Waits for the app to exit, at most `limit`.
     fn wait_at_most(&mut self, limit: Duration) -> ExitStatus {
-        let deadline = Instant::now() + limit;
-        loop {
-            // `try_wait` checks without blocking: `Some(status)` once it exited.
-            if let Some(status) = self.process.try_wait().unwrap() {
-                return status;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the app didn't stop within {limit:?}"
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+        wait_at_most(&mut self.process, limit)
     }
 
     /// The lines the app logged that haven't been read yet. Call it only once
@@ -230,4 +259,38 @@ fn only_html_asks_cloudflare_to_leave_it_unchanged() {
         "public, max-age=300"
     );
     assert_eq!(cache_control(&server.get("/healthz")), "");
+}
+
+#[test]
+fn posts_are_read_from_the_content_folder() {
+    // The fixture folder has one post, a draft. Hidden by default...
+    let server = Server::start();
+    let response = server.get("/blog/sample-post");
+    assert!(
+        response.starts_with("HTTP/1.1 404"),
+        "response was: {response}"
+    );
+
+    // ...and shown when drafts are.
+    let preview = Server::start_with(&[("PORTFOLIO_SHOW_DRAFTS", "1")]);
+    let response = preview.get("/blog/sample-post");
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK"),
+        "response was: {response}"
+    );
+    assert!(response.contains("Sample post"), "response was: {response}");
+}
+
+#[test]
+fn a_missing_posts_folder_stops_the_app_at_startup() {
+    // A content folder that doesn't exist, so it has no `posts` folder.
+    let missing = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/no-such-folder");
+    let output = run_to_exit(&[("PORTFOLIO_CONTENT_DIR", missing)]);
+    assert!(!output.status.success());
+    // `from_utf8_lossy` reads bytes as text, replacing anything that isn't UTF-8.
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        errors.contains("no-such-folder/posts: can't read the posts folder"),
+        "stderr was: {errors}"
+    );
 }
