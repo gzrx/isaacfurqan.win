@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use axum::{
     Router,
-    http::{Extensions, HeaderMap, HeaderValue, StatusCode, Version, header},
+    http::{Extensions, HeaderMap, HeaderName, HeaderValue, StatusCode, Version, header},
     middleware,
     response::Response,
 };
@@ -56,6 +56,22 @@ const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 /// - `object-src 'none'`: no plugins (`<object>`, `<embed>`).
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; base-uri 'none'; \
      form-action 'self'; frame-ancestors 'none'; object-src 'none'";
+
+/// The Permissions-Policy: which of the browser's powerful features a page
+/// may use. `camera=()` is an empty list of sites allowed to use the camera:
+/// not even this one, nor any frame inside it. The site uses none of these,
+/// so if a script were ever slipped in, it couldn't use them either.
+///
+/// Only names that Chrome knows: an unknown name makes it print a warning
+/// in the console. `browsing-topics` opts out of Chrome's interest-based
+/// advertising (the Topics API).
+const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), \
+     payment=(), usb=(), browsing-topics=()";
+
+/// The http crate has no ready-made name for this header, so we make one.
+/// `from_static` is a `const fn`, run by the compiler: a name that isn't
+/// valid (header names here must be lowercase) is a build error.
+const PERMISSIONS_POLICY_HEADER: HeaderName = HeaderName::from_static("permissions-policy");
 
 /// The Cache-Control directive that asks everything between us and the visitor
 /// (here, Cloudflare) to pass a response on exactly as we sent it. It's part of
@@ -163,6 +179,10 @@ async fn security_headers<B>(mut response: Response<B>) -> Response<B> {
     // The older header that forbids framing, for browsers too old to know
     // `frame-ancestors`.
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        PERMISSIONS_POLICY_HEADER,
+        HeaderValue::from_static(PERMISSIONS_POLICY),
+    );
     response
 }
 
@@ -331,6 +351,7 @@ mod tests {
                 "strict-origin-when-cross-origin"
             );
             assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+            assert_eq!(headers[PERMISSIONS_POLICY_HEADER], PERMISSIONS_POLICY);
         }
     }
 
