@@ -9,6 +9,7 @@
 //! - `client_ip`: the visitor's IP address, as Cloudflare passes it on
 //! - `shutdown`: stopping cleanly on SIGTERM or Ctrl+C
 //! - `pages`: the HTML
+//! - `posts`: the blog posts, read from `posts/`
 
 // `mod x;` tells the compiler "there is a module in src/x.rs". Without
 // this line the file isn't part of the program at all.
@@ -17,6 +18,7 @@ mod config;
 mod layers;
 mod logging;
 mod pages;
+mod posts;
 mod rate_limit;
 mod routes;
 mod shutdown;
@@ -42,6 +44,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `from_env` returns `Result<Config, String>`. `?` converts the `String`
     // error into the `Box<dyn Error>` that `main` returns.
     let config = Config::from_env()?;
+    // Read every blog post now: a broken one stops the app here, with a
+    // message that names the file.
+    let posts = posts::load_all()?;
     // Catch SIGTERM and Ctrl+C from here on (see shutdown.rs), before the
     // "listening" line below tells anyone we're ready.
     let stop = shutdown::on_stop_signal()?;
@@ -68,6 +73,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listener.local_addr()?,
         config.content_dir.display()
     );
+    // After the "listening" line, which the tests and the deploy expect first.
+    info!("{} blog posts", posts.len());
 
     // Serve requests until a stop signal arrives.
     // `into_make_service_with_connect_info` attaches each connection's address

@@ -30,6 +30,12 @@ tracing = "0.1"
 # Prints `tracing` events as lines of text on stdout ("fmt"), with colours in a
 # terminal ("ansi"). Default features off: we don't use the rest (filters by env var, JSON).
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi"] }
+# Fills a Rust struct from a text format: `#[derive(Deserialize)]` writes that code
+# for us. Already in the tree through axum; "derive" adds the macro.
+serde = { version = "1", features = ["derive"] }
+# Reads the settings at the top of each blog post, written in TOML like this file.
+# Default features off: we only read TOML ("parse", "serde"), never write it.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 
 [lints.rust]
 # Security baseline: no `unsafe` blocks anywhere in this crate. The compiler then
