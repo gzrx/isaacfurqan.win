@@ -1,7 +1,10 @@
 //! Which URL runs which code.
 
+use std::sync::Arc;
+
 use axum::{
     Router,
+    extract::{Path, State},
     http::{HeaderValue, StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
@@ -10,7 +13,7 @@ use axum::{
 use maud::Html;
 use tower_http::services::ServeFile;
 
-use crate::{config::Config, pages};
+use crate::{config::Config, pages, posts::Blog};
 
 /// The stylesheet, copied into the binary at compile time by `include_str!`.
 ///
@@ -29,11 +32,20 @@ const RESUME_CACHE_CONTROL: &str = "public, max-age=300";
 ///
 /// `config: &Config` borrows the settings: the router only needs to read
 /// them once, while it's being built.
-pub fn router(config: &Config) -> Router {
+///
+/// `blog: Arc<Blog>` is moved in. Every request needs the posts, and
+/// requests run on several threads at once. An `Arc` ("atomically reference
+/// counted") lets them all share one copy: cloning it copies a pointer and
+/// adds one to a counter, never the posts. When the last clone goes away,
+/// the posts are freed.
+pub fn router(config: &Config, blog: Arc<Blog>) -> Router {
     Router::new()
         .route("/", get(home))
         .route("/healthz", get(healthz))
         .route("/assets/style.css", get(stylesheet))
+        // `{slug}` matches one path segment and hands it to the handler.
+        .route("/blog", get(blog_index))
+        .route("/blog/{slug}", get(blog_post))
         // Content, unlike code, lives on disk and changes without a new release.
         // `ServeFile` reads the file on every request and handles the details
         // PDF viewers rely on (content type, Last-Modified, range requests).
@@ -48,11 +60,41 @@ pub fn router(config: &Config) -> Router {
         )
         // Anything not matched above.
         .fallback(not_found)
+        // The router's *state*: a value every handler can ask for with
+        // `State(...)`. axum clones it for each request, which for an
+        // `Arc` is cheap.
+        .with_state(blog)
 }
 
 /// `GET /`: Maud's `Html` becomes a `200 OK` HTML response.
 async fn home() -> Html {
     pages::home()
+}
+
+/// `GET /blog`: the list of posts.
+///
+/// `State(blog): State<Arc<Blog>>` is an *extractor*: axum sees the type
+/// and hands the handler the router's state. The pattern `State(blog)`
+/// unwraps it, so `blog` is the `Arc<Blog>` itself.
+async fn blog_index(State(blog): State<Arc<Blog>>) -> Html {
+    pages::blog_index(blog.posts())
+}
+
+/// `GET /blog/{slug}`: one post, or our 404 page.
+///
+/// `Path(slug)` is the `{slug}` part of the URL. Returning a `Result`
+/// works because axum can turn both sides into a response: `Ok` is the page
+/// with `200 OK`, `Err` the 404.
+async fn blog_post(
+    State(blog): State<Arc<Blog>>,
+    Path(slug): Path<String>,
+) -> Result<Html, (StatusCode, Html)> {
+    match blog.find(&slug) {
+        Some(post) => Ok(pages::blog_post(post)),
+        // An unknown slug, or a draft while drafts are hidden: the same 404,
+        // so a visitor can't tell that a draft exists.
+        None => Err(not_found_page()),
+    }
 }
 
 /// `GET /healthz`: "is the app up?", for the deploy script and monitoring.
@@ -92,8 +134,13 @@ async fn cache_resume(mut response: Response) -> Response {
     response
 }
 
-/// Fallback for unknown paths: (status code, body) gives a `404` with our page.
+/// Fallback for unknown paths.
 async fn not_found() -> (StatusCode, Html) {
+    not_found_page()
+}
+
+/// A `404` with our page: axum builds the response from (status code, body).
+fn not_found_page() -> (StatusCode, Html) {
     (StatusCode::NOT_FOUND, pages::not_found())
 }
 
@@ -101,7 +148,6 @@ async fn not_found() -> (StatusCode, Html) {
 // compiled only for `cargo test`, never into the real website.
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use axum::{
         body::{Body, to_bytes},
@@ -114,14 +160,33 @@ mod tests {
 
     // `super` is the parent module (the routes code above): import all of it.
     use super::*;
+    use crate::posts;
 
     /// Settings whose content folder is `dir`, relative to the repo root.
     fn config_with_content(dir: &str) -> Config {
         Config {
             addr: "127.0.0.1:0".parse().unwrap(),
             // `env!` is filled in at compile time with the repo's folder.
-            content_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join(dir),
+            content_dir: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir),
+            show_drafts: false,
         }
+    }
+
+    /// A blog with one post and one draft, made up for the tests, so they
+    /// don't depend on the real posts.
+    fn test_blog(show_drafts: bool) -> Arc<Blog> {
+        let posts = posts::load(&[
+            (
+                "hello",
+                "+++\ntitle = \"Hello <world>\"\ndate = 2026-12-20\nsummary = \"The first one.\"\n+++\n\nSome *Markdown*.\n",
+            ),
+            (
+                "unfinished",
+                "+++\ntitle = \"Unfinished\"\ndate = 2026-12-21\ndraft = true\n+++\n\nNot yet.\n",
+            ),
+        ])
+        .unwrap();
+        Arc::new(Blog::new(posts, show_drafts))
     }
 
     /// Sends one GET request straight into the router and returns the response.
@@ -130,8 +195,13 @@ mod tests {
     /// would crash the request, so we avoid it. In a test, a panic simply
     /// fails the test with a message, which is what we want.
     async fn get(config: &Config, path: &str) -> Response {
+        get_with_blog(config, test_blog(false), path).await
+    }
+
+    /// The same, with a blog of the test's choice.
+    async fn get_with_blog(config: &Config, blog: Arc<Blog>, path: &str) -> Response {
         let request = Request::get(path).body(Body::empty()).unwrap();
-        router(config).oneshot(request).await.unwrap()
+        router(config, blog).oneshot(request).await.unwrap()
     }
 
     /// Reads a whole response body as text.
@@ -202,6 +272,65 @@ mod tests {
             header_value(&response, header::CACHE_CONTROL),
             RESUME_CACHE_CONTROL
         );
+    }
+
+    #[tokio::test]
+    async fn blog_lists_the_posts_but_not_the_drafts() {
+        let response = get(&config_with_content("none"), "/blog").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_text(response).await;
+        assert!(
+            body.contains(r#"<a href="/blog/hello">"#),
+            "body was: {body}"
+        );
+        assert!(body.contains("The first one."), "body was: {body}");
+        assert!(!body.contains("Unfinished"), "body was: {body}");
+    }
+
+    #[tokio::test]
+    async fn a_post_has_its_own_page() {
+        let response = get(&config_with_content("none"), "/blog/hello").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(header_value(&response, header::CONTENT_TYPE).starts_with("text/html"));
+        let body = body_text(response).await;
+        // The title is escaped like all text; the Markdown became HTML.
+        assert!(
+            body.contains("<h1>Hello &lt;world&gt;</h1>"),
+            "body was: {body}"
+        );
+        assert!(body.contains("<em>Markdown</em>"), "body was: {body}");
+        assert!(
+            body.contains(r#"<time datetime="2026-12-20">"#),
+            "body was: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_and_draft_posts_get_the_404_page() {
+        for path in ["/blog/no-such-post", "/blog/unfinished"] {
+            let response = get(&config_with_content("none"), path).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            assert!(body_text(response).await.contains("Page not found"));
+        }
+    }
+
+    #[tokio::test]
+    async fn drafts_show_when_asked_for_and_are_labelled() {
+        let config = config_with_content("none");
+        let response = get_with_blog(&config, test_blog(true), "/blog/unfinished").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_text(response).await;
+        assert!(
+            body.contains(r#"<span class="draft">Draft</span>"#),
+            "body was: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_blog_says_so() {
+        let blog = Arc::new(Blog::new(Vec::new(), false));
+        let response = get_with_blog(&config_with_content("none"), blog, "/blog").await;
+        assert!(body_text(response).await.contains("No posts yet."));
     }
 
     #[tokio::test]

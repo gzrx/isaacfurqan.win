@@ -33,6 +33,10 @@ Read from environment variables at startup. The defaults suit local development.
 |---|---|---|
 | `PORTFOLIO_ADDR` | `127.0.0.1:8080` | The address and port to listen on |
 | `PORTFOLIO_CONTENT_DIR` | `content` | The folder with content that isn't in git (`resume.pdf`) |
+| `PORTFOLIO_SHOW_DRAFTS` | `0` | `1` shows draft blog posts, to preview one locally |
+
+## Writing a post
+Posts are Markdown files in `posts/`, listed in `src/posts.rs`; `posts/sample-post.md` shows the format. Preview drafts with `PORTFOLIO_SHOW_DRAFTS=1 cargo run`. A post goes live with the next release.
 
 ## Where things are
 | Path | What |
@@ -46,6 +50,9 @@ Read from environment variables at startup. The defaults suit local development.
 | `src/client_ip.rs` | The visitor's IP address, from Cloudflare's `CF-Connecting-IP` header |
 | `src/shutdown.rs` | Stopping cleanly on SIGTERM (systemd) or Ctrl+C |
 | `src/pages.rs` | The HTML pages |
+| `src/posts.rs` | Blog posts: reading `posts/*.md` and their settings |
+| `src/markdown.rs` | Turning a post's Markdown into HTML |
+| `posts/` | The blog posts |
 | `assets/style.css` | The stylesheet (compiled into the binary) |
 | `tests/server.rs` | End-to-end tests: they start the real program and send it requests |
 | `tests/fixtures/` | Test data |

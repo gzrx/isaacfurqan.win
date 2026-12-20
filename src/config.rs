@@ -13,6 +13,9 @@ pub struct Config {
     /// Folder with content that isn't in git, such as the resume PDF.
     /// `PORTFOLIO_CONTENT_DIR`, default `content` (relative to where the app is started).
     pub content_dir: PathBuf,
+    /// Whether draft blog posts are shown. `PORTFOLIO_SHOW_DRAFTS=1` on the
+    /// laptop to preview one; never set on the server. Default: not shown.
+    pub show_drafts: bool,
 }
 
 impl Config {
@@ -40,6 +43,45 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("content"));
 
-        Ok(Config { addr, content_dir })
+        // `.ok()` turns the `Result` into an `Option`: unset is `None`.
+        let show_drafts = parse_show_drafts(env::var("PORTFOLIO_SHOW_DRAFTS").ok())?;
+
+        Ok(Config {
+            addr,
+            content_dir,
+            show_drafts,
+        })
+    }
+}
+
+/// `PORTFOLIO_SHOW_DRAFTS`: unset or `0` hides drafts, `1` shows them.
+///
+/// Anything else is an error rather than a guess: `true` or `yes` would be
+/// easy to type, and quietly hiding the drafts would look like a bug.
+///
+/// A separate function so the tests can call it. Changing real environment
+/// variables in a test would affect every test running at the same time.
+fn parse_show_drafts(value: Option<String>) -> Result<bool, String> {
+    // `as_deref` turns `Option<String>` into `Option<&str>`, so `match` can
+    // compare it with text in quotes.
+    match value.as_deref() {
+        None | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => Err(format!(
+            "PORTFOLIO_SHOW_DRAFTS must be 1 or 0, not {other:?}"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drafts_are_shown_only_with_1() {
+        assert_eq!(parse_show_drafts(None), Ok(false));
+        assert_eq!(parse_show_drafts(Some("0".to_string())), Ok(false));
+        assert_eq!(parse_show_drafts(Some("1".to_string())), Ok(true));
+        assert!(parse_show_drafts(Some("yes".to_string())).is_err());
     }
 }

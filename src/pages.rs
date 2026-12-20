@@ -6,7 +6,9 @@
 //! broken page. Any value inserted with `(value)` is HTML-escaped automatically:
 //! text that contains `<script>` shows up as text and can't inject code.
 
-use maud::{DOCTYPE, Html, html};
+use maud::{DOCTYPE, Html, display, html};
+
+use crate::posts::Post;
 
 /// The frame every page shares: `<head>`, the navigation and the footer.
 ///
@@ -27,6 +29,7 @@ fn layout(title: &str, content: Html) -> Html {
                 header {
                     nav {
                         a href="/" { "Isaac Furqan" }
+                        a href="/blog" { "Blog" }
                         a href="/resume.pdf" { "Resume" }
                     }
                 }
@@ -59,6 +62,75 @@ pub fn home() -> Html {
             }
         },
     )
+}
+
+/// The list of posts, `/blog`.
+///
+/// `posts: &[Post]` borrows the list: the page only reads it.
+pub fn blog_index(posts: &[Post]) -> Html {
+    layout(
+        "Blog | Isaac Furqan",
+        html! {
+            h1 { "Blog" }
+            // `@if`, `@else` and `@for` are Maud's control flow, the same as
+            // Rust's `if` and `for` but producing HTML.
+            @if posts.is_empty() {
+                p { "No posts yet." }
+            } @else {
+                ul.posts {
+                    @for post in posts {
+                        li {
+                            (post_date(post))
+                            // `{ "/blog/" (post.slug) }` joins the pieces into one
+                            // attribute value: `href="/blog/my-post"`.
+                            h2 { a href={ "/blog/" (post.slug) } { (post.title) } }
+                            // `@if let`: only when the post has a summary.
+                            @if let Some(summary) = &post.summary {
+                                p { (summary) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/// One post, `/blog/<slug>`.
+pub fn blog_post(post: &Post) -> Html {
+    layout(
+        &format!("{} | Isaac Furqan", post.title),
+        html! {
+            article {
+                h1 { (post.title) }
+                (post_date(post))
+                // Everything else in this file is escaped, so a `<` in a title
+                // shows up as a `<`. `from_already_escaped` says "this is
+                // HTML already, insert it as is". That's safe only because
+                // markdown.rs made it, escaping the text and turning raw HTML
+                // into text. `clone` copies the post's HTML for this page (a
+                // few kilobytes); the original stays with the blog.
+                (Html::from_already_escaped(post.html.clone()))
+            }
+            p { a href="/blog" { "All posts" } }
+        },
+    )
+}
+
+/// A post's date, and a "Draft" label when drafts are being previewed.
+///
+/// `<time datetime="...">` tells browsers, search engines and screen
+/// readers that this text is a date, in a form they can read.
+fn post_date(post: &Post) -> Html {
+    html! {
+        p.meta {
+            // `display` writes a value the way `format!("{}")` would, escaped.
+            time datetime=(display(post.date)) { (display(post.date)) }
+            @if post.draft {
+                span.draft { "Draft" }
+            }
+        }
+    }
 }
 
 /// The page for any address that doesn't exist.

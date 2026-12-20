@@ -21,6 +21,9 @@ The settings at the top go between two `+++` lines:
 - `summary`: one sentence for the post list and the feed. Optional.
 - `draft = true`: keeps the post off the live site. Optional.
 
+The title becomes the page's heading, so headings inside a post start at
+`##`, like the ones in this file.
+
 ## Markdown
 
 Paragraphs, *emphasis*, **bold**, `inline code` and

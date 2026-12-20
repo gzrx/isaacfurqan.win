@@ -25,12 +25,12 @@ mod rate_limit;
 mod routes;
 mod shutdown;
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, sync::Arc};
 
 use tokio::net::TcpListener;
 use tracing::info;
 
-use crate::{config::Config, rate_limit::RateLimiter};
+use crate::{config::Config, posts::Blog, rate_limit::RateLimiter};
 
 // `#[tokio::main]` turns `async fn main` into a normal `fn main` that starts the
 // Tokio runtime (the engine that runs async code) and runs our code on it.
@@ -47,8 +47,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // error into the `Box<dyn Error>` that `main` returns.
     let config = Config::from_env()?;
     // Read every blog post now: a broken one stops the app here, with a
-    // message that names the file.
-    let posts = posts::load_all()?;
+    // message that names the file. `Arc` lets every request share them.
+    let blog = Arc::new(Blog::new(posts::load_all()?, config.show_drafts));
     // Catch SIGTERM and Ctrl+C from here on (see shutdown.rs), before the
     // "listening" line below tells anyone we're ready.
     let stop = shutdown::on_stop_signal()?;
@@ -58,7 +58,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // rate limiter's memory small. `clone()` copies only the `Arc` pointer
     // inside, so the task and the middleware share the same buckets.
     tokio::spawn(limiter.clone().forget_idle_visitors());
-    let app = layers::wrap(routes::router(&config), limiter);
+    // `Arc::clone` makes a second pointer to the same posts, so `main` can
+    // still count them below.
+    let app = layers::wrap(routes::router(&config, Arc::clone(&blog)), limiter);
 
     // The default address, 127.0.0.1, is loopback: only programs on the same
     // machine can connect. On the VPS the Cloudflare tunnel is the only one that will.
@@ -76,7 +78,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.content_dir.display()
     );
     // After the "listening" line, which the tests and the deploy expect first.
-    info!("{} blog posts", posts.len());
+    info!(
+        "{} blog posts shown, drafts {}",
+        blog.posts().len(),
+        if config.show_drafts {
+            "included"
+        } else {
+            "hidden"
+        }
+    );
 
     // Serve requests until a stop signal arrives.
     // `into_make_service_with_connect_info` attaches each connection's address

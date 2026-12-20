@@ -7,6 +7,7 @@
   --muted: #5f6368;
   --bg: #ffffff;
   --accent: #0b57d0;
+  --code-bg: #f1f3f4;
 }
 
 /* Follow the visitor's system setting for dark mode. */
@@ -16,6 +17,7 @@
     --muted: #9aa0a6;
     --bg: #131314;
     --accent: #8ab4f8;
+    --code-bg: #202124;
   }
 }
 
@@ -55,6 +57,78 @@ h1 {
   gap: 1.25rem;
   padding: 0;
   list-style: none;
+}
+
+/* The blog's post list: date above the title, summary below. */
+.posts {
+  padding: 0;
+  list-style: none;
+}
+
+.posts li {
+  margin: 2rem 0;
+}
+
+.posts h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.posts p {
+  margin: 0.25rem 0 0;
+}
+
+.meta {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.draft {
+  margin-left: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+/* Code: monospaced, on its own background. A long line scrolls sideways
+   instead of wrapping, so the code keeps its shape. */
+code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.9em;
+}
+
+pre {
+  overflow-x: auto;
+  padding: 1rem;
+  border-radius: 6px;
+  background: var(--code-bg);
+}
+
+/* Inline code, `like this`, but not the code inside a block. */
+:not(pre) > code {
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  background: var(--code-bg);
+}
+
+blockquote {
+  margin-left: 0;
+  padding-left: 1rem;
+  border-left: 3px solid var(--muted);
+  color: var(--muted);
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--muted);
+}
+
+img {
+  max-width: 100%;
 }
 
 footer {
