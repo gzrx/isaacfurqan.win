@@ -32,15 +32,6 @@ const POST_FILES: &[(&str, &str)] = &[("sample-post", include_str!("../posts/sam
 
 /// A blog post, read from its file.
 #[derive(Debug)]
-// Nothing shows posts yet: the blog pages, two steps from now, will read
-// these fields. Until then the compiler warns that they're never read.
-// `expect` silences that warning, and complains once they *are* read, so
-// this line can't be forgotten. `cfg_attr(not(test), ...)` applies it to the
-// program only: the tests already read every field.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the blog pages will read these fields")
-)]
 pub struct Post {
     /// The last part of the post's URL, `/blog/<slug>`: the file's name.
     ///
@@ -91,7 +82,7 @@ pub fn load_all() -> Result<Vec<Post>, String> {
 
 /// Reads the given post files, newest first. Separate from `load_all` so the
 /// tests can feed it posts of their own.
-fn load(files: &[(&'static str, &'static str)]) -> Result<Vec<Post>, String> {
+pub fn load(files: &[(&'static str, &'static str)]) -> Result<Vec<Post>, String> {
     let mut posts = Vec::new();
     // `&(slug, text)` takes the tuple apart. The `&` is there because
     // iterating over a slice gives references to its items.
@@ -103,6 +94,44 @@ fn load(files: &[(&'static str, &'static str)]) -> Result<Vec<Post>, String> {
     // sorts in reverse; `then` only matters when the dates are equal.
     posts.sort_by(|a, b| b.date.cmp(&a.date).then(a.slug.cmp(b.slug)));
     Ok(posts)
+}
+
+/// The posts the site shows, newest first, shared by every request.
+///
+/// Drafts are left out when it's built, unless they're asked for. So the
+/// post list, the post pages and (later) the feed all see the same posts, and
+/// no page can show a draft by forgetting to check.
+pub struct Blog {
+    // Private: other modules read the posts through the methods below, so
+    // nothing outside this file can add or remove one.
+    posts: Vec<Post>,
+}
+
+impl Blog {
+    /// The blog for these posts. `show_drafts` comes from the settings: on
+    /// the laptop, to preview a draft; never on the server.
+    pub fn new(mut posts: Vec<Post>, show_drafts: bool) -> Blog {
+        // `retain` keeps the posts for which the closure says `true`.
+        posts.retain(|post| show_drafts || !post.draft);
+        Blog { posts }
+    }
+
+    /// Every post shown, newest first.
+    ///
+    /// `&[Post]` is a *slice*: a borrowed view of the list. Callers can read
+    /// the posts but not change them, and nothing is copied.
+    pub fn posts(&self) -> &[Post] {
+        &self.posts
+    }
+
+    /// The post with this slug, or `None` if there isn't one (or it's a
+    /// hidden draft).
+    ///
+    /// A plain search from the start. A `HashMap` would find a post faster
+    /// among thousands, but a blog has tens, and the list keeps its order.
+    pub fn find(&self, slug: &str) -> Option<&Post> {
+        self.posts.iter().find(|post| post.slug == slug)
+    }
 }
 
 /// Reads one post file.
@@ -257,6 +286,37 @@ mod tests {
             assert!(!is_valid_slug(slug), "{slug:?}");
             assert!(parse(slug, post_file("title = \"Hi\"\ndate = 2026-12-20")).is_err());
         }
+    }
+
+    /// A published post and a draft.
+    fn one_post_and_one_draft() -> Vec<Post> {
+        load(&[
+            ("public", post_file("title = \"Public\"\ndate = 2026-12-20")),
+            (
+                "unfinished",
+                post_file("title = \"Unfinished\"\ndate = 2026-12-21\ndraft = true"),
+            ),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn drafts_are_hidden_unless_asked_for() {
+        let blog = Blog::new(one_post_and_one_draft(), false);
+        assert_eq!(blog.posts().len(), 1);
+        assert!(blog.find("public").is_some());
+        assert!(blog.find("unfinished").is_none());
+
+        let preview = Blog::new(one_post_and_one_draft(), true);
+        assert_eq!(preview.posts().len(), 2);
+        assert!(preview.find("unfinished").is_some());
+    }
+
+    #[test]
+    fn an_unknown_slug_finds_nothing() {
+        let blog = Blog::new(one_post_and_one_draft(), true);
+        assert!(blog.find("no-such-post").is_none());
+        assert!(blog.find("").is_none());
     }
 
     #[test]
