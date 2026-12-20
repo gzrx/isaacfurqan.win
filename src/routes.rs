@@ -13,7 +13,7 @@ use axum::{
 use maud::Html;
 use tower_http::services::ServeFile;
 
-use crate::{config::Config, pages, posts::Blog};
+use crate::{config::Config, feed, pages, posts::Blog};
 
 /// The stylesheet, copied into the binary at compile time by `include_str!`.
 ///
@@ -45,6 +45,9 @@ pub fn router(config: &Config, blog: Arc<Blog>) -> Router {
         .route("/assets/style.css", get(stylesheet))
         // `{slug}` matches one path segment and hands it to the handler.
         .route("/blog", get(blog_index))
+        // A fixed path wins over `{slug}`, so this never reaches blog_post.
+        // (A slug can't contain a dot anyway.)
+        .route("/blog/feed.xml", get(blog_feed))
         .route("/blog/{slug}", get(blog_post))
         // Content, unlike code, lives on disk and changes without a new release.
         // `ServeFile` reads the file on every request and handles the details
@@ -78,6 +81,21 @@ async fn home() -> Html {
 /// unwraps it, so `blog` is the `Arc<Blog>` itself.
 async fn blog_index(State(blog): State<Arc<Blog>>) -> Html {
     pages::blog_index(blog.posts())
+}
+
+/// `GET /blog/feed.xml`: the Atom feed.
+///
+/// The headers in the tuple override the HTML type Maud would set.
+async fn blog_feed(State(blog): State<Arc<Blog>>) -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "application/atom+xml; charset=utf-8"),
+            // Feed readers ask every so often; an hour's caching is plenty
+            // for a blog, and lets Cloudflare answer most of them.
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        feed::atom(blog.posts()).into_string(),
+    )
 }
 
 /// `GET /blog/{slug}`: one post, or our 404 page.
@@ -301,6 +319,29 @@ mod tests {
         assert!(body.contains("<em>Markdown</em>"), "body was: {body}");
         assert!(
             body.contains(r#"<time datetime="2026-12-20">"#),
+            "body was: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_feed_is_served_as_atom() {
+        let response = get(&config_with_content("none"), "/blog/feed.xml").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            header_value(&response, header::CONTENT_TYPE),
+            "application/atom+xml; charset=utf-8"
+        );
+        let body = body_text(response).await;
+        assert!(body.contains("<entry>"), "body was: {body}");
+        // Drafts stay out of the feed too.
+        assert!(!body.contains("Unfinished"), "body was: {body}");
+    }
+
+    #[tokio::test]
+    async fn pages_link_to_the_feed() {
+        let body = body_text(get(&config_with_content("none"), "/").await).await;
+        assert!(
+            body.contains(r#"type="application/atom+xml""#),
             "body was: {body}"
         );
     }
