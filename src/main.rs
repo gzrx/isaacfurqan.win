@@ -10,11 +10,13 @@
 //! - `shutdown`: stopping cleanly on SIGTERM or Ctrl+C
 //! - `markdown`: turning a post's Markdown into HTML
 //! - `pages`: the HTML
+//! - `assets`: the stylesheet and its fingerprinted address
 //! - `feed`: the blog's Atom feed
 //! - `posts`: the blog posts, read from `posts/`
 
 // `mod x;` tells the compiler "there is a module in src/x.rs". Without
 // this line the file isn't part of the program at all.
+mod assets;
 mod client_ip;
 mod config;
 mod feed;

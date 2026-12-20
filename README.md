@@ -53,7 +53,8 @@ Posts are Markdown files in `posts/`, listed in `src/posts.rs`; `posts/sample-po
 | `src/posts.rs` | Blog posts: reading `posts/*.md` and their settings |
 | `src/markdown.rs` | Turning a post's Markdown into HTML |
 | `posts/` | The blog posts |
-| `assets/style.css` | The stylesheet (compiled into the binary) |
+| `assets/style.css` | The stylesheet (compiled into the binary, served at an address with a fingerprint of its contents) |
+| `src/assets.rs` | The stylesheet's fingerprinted address |
 | `tests/server.rs` | End-to-end tests: they start the real program and send it requests |
 | `tests/fixtures/` | Test data |
 

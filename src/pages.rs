@@ -8,7 +8,7 @@
 
 use maud::{DOCTYPE, Html, display, html};
 
-use crate::posts::Post;
+use crate::{assets::STYLE_PATH, posts::Post};
 
 /// The frame every page shares: `<head>`, the navigation and the footer.
 ///
@@ -23,7 +23,8 @@ fn layout(title: &str, content: Html) -> Html {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) }
-                link rel="stylesheet" href="/assets/style.css";
+                // The address changes with the stylesheet (see assets.rs).
+                link rel="stylesheet" href=(STYLE_PATH.as_str());
                 // Lets browsers and feed readers find the blog's feed from any page.
                 link rel="alternate" type="application/atom+xml" title="Blog | Isaac Furqan" href="/blog/feed.xml";
             }
