@@ -196,6 +196,17 @@ fn cache_control(response: &str) -> &str {
         .unwrap_or("")
 }
 
+/// The stylesheet's address, read from a page the way a browser finds it:
+/// the `href` of `<link rel="stylesheet" href="...">`. Its name has a
+/// fingerprint that changes with the file, so it can't be written down here.
+fn stylesheet_path(page: &str) -> String {
+    page.split(r#"<link rel="stylesheet" href=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .to_string()
+}
+
 #[test]
 fn only_html_asks_cloudflare_to_leave_it_unchanged() {
     let server = Server::start();
@@ -209,9 +220,10 @@ fn only_html_asks_cloudflare_to_leave_it_unchanged() {
         );
     }
     // Everything else keeps exactly the caching its route chose.
+    let stylesheet = stylesheet_path(&server.get("/"));
     assert_eq!(
-        cache_control(&server.get("/assets/style.css")),
-        "public, max-age=3600"
+        cache_control(&server.get(&stylesheet)),
+        "public, max-age=31536000, immutable"
     );
     assert_eq!(
         cache_control(&server.get("/resume.pdf")),

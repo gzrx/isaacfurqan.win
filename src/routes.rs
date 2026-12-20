@@ -13,13 +13,18 @@ use axum::{
 use maud::Html;
 use tower_http::services::ServeFile;
 
-use crate::{config::Config, feed, pages, posts::Blog};
+use crate::{
+    assets::{STYLE_CSS, STYLE_PATH},
+    config::Config,
+    feed, pages,
+    posts::Blog,
+};
 
-/// The stylesheet, copied into the binary at compile time by `include_str!`.
-///
-/// Code-like assets ship *inside* the program: a release is one file, and the
-/// CSS can never be out of step with the HTML that uses it.
-const STYLE_CSS: &str = include_str!("../assets/style.css");
+/// How long browsers and Cloudflare may keep the stylesheet: a year, the
+/// longest that's commonly honoured. `immutable` adds "it will never change
+/// at this address, so don't even check". Safe because a changed stylesheet
+/// gets a new address (see assets.rs).
+const STYLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 
 /// How long browsers and Cloudflare may reuse the resume without asking again.
 ///
@@ -42,7 +47,10 @@ pub fn router(config: &Config, blog: Arc<Blog>) -> Router {
     Router::new()
         .route("/", get(home))
         .route("/healthz", get(healthz))
-        .route("/assets/style.css", get(stylesheet))
+        // Only the current fingerprint exists. Any other address, the old
+        // `/assets/style.css` included, gets the 404 page. `as_str` borrows
+        // the text inside the `String`.
+        .route(STYLE_PATH.as_str(), get(stylesheet))
         // `{slug}` matches one path segment and hands it to the handler.
         .route("/blog", get(blog_index))
         // A fixed path wins over `{slug}`, so this never reaches blog_post.
@@ -120,7 +128,7 @@ async fn healthz() -> &'static str {
     "ok"
 }
 
-/// `GET /assets/style.css`.
+/// `GET /assets/style.<fingerprint>.css`.
 ///
 /// Returns a *tuple*: axum builds the response from its parts, here
 /// (headers, body). `impl IntoResponse` says "some type axum can turn into a
@@ -129,8 +137,7 @@ async fn stylesheet() -> impl IntoResponse {
     (
         [
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            // Browsers and Cloudflare may reuse it for an hour without asking again.
-            (header::CACHE_CONTROL, "public, max-age=3600"),
+            (header::CACHE_CONTROL, STYLE_CACHE_CONTROL),
         ],
         STYLE_CSS,
     )
@@ -265,13 +272,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stylesheet_is_served_as_css() {
-        let response = get(&config_with_content("none"), "/assets/style.css").await;
+    async fn stylesheet_is_served_as_css_and_cached_for_a_year() {
+        let response = get(&config_with_content("none"), &STYLE_PATH).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             header_value(&response, header::CONTENT_TYPE),
             "text/css; charset=utf-8"
         );
+        assert_eq!(
+            header_value(&response, header::CACHE_CONTROL),
+            STYLE_CACHE_CONTROL
+        );
+    }
+
+    #[tokio::test]
+    async fn pages_link_to_the_current_stylesheet_only() {
+        let body = body_text(get(&config_with_content("none"), "/").await).await;
+        assert!(
+            body.contains(&format!(
+                r#"<link rel="stylesheet" href="{}">"#,
+                *STYLE_PATH
+            )),
+            "body was: {body}"
+        );
+        // The old address, and a made-up fingerprint, don't exist.
+        for path in ["/assets/style.css", "/assets/style.0000000000000000.css"] {
+            let response = get(&config_with_content("none"), path).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        }
     }
 
     #[tokio::test]
