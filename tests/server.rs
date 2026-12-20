@@ -41,10 +41,11 @@ fn wait_at_most(process: &mut Child, limit: Duration) -> ExitStatus {
     }
 }
 
-/// Runs the app with these settings and expects it to exit by itself, within
-/// 10 s. Returns its exit status and everything it printed.
-fn run_to_exit(settings: &[(&str, &str)]) -> Output {
+/// Runs the app with these arguments and settings, and expects it to exit by
+/// itself within 10 s. Returns its exit status and everything it printed.
+fn run_to_exit(args: &[&str], settings: &[(&str, &str)]) -> Output {
     let mut process = Command::new(env!("CARGO_BIN_EXE_portfolio"))
+        .args(args)
         .env("PORTFOLIO_ADDR", "127.0.0.1:0")
         .envs(settings.iter().copied())
         .stdout(Stdio::piped())
@@ -263,8 +264,14 @@ fn only_html_asks_cloudflare_to_leave_it_unchanged() {
 
 #[test]
 fn posts_are_read_from_the_content_folder() {
-    // The fixture folder has one post, a draft. Hidden by default...
+    // The fixture folder has a published post and a draft. The draft is
+    // hidden by default...
     let server = Server::start();
+    let response = server.get("/blog/test-post");
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK"),
+        "response was: {response}"
+    );
     let response = server.get("/blog/sample-post");
     assert!(
         response.starts_with("HTTP/1.1 404"),
@@ -285,7 +292,7 @@ fn posts_are_read_from_the_content_folder() {
 fn a_missing_posts_folder_stops_the_app_at_startup() {
     // A content folder that doesn't exist, so it has no `posts` folder.
     let missing = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/no-such-folder");
-    let output = run_to_exit(&[("PORTFOLIO_CONTENT_DIR", missing)]);
+    let output = run_to_exit(&[], &[("PORTFOLIO_CONTENT_DIR", missing)]);
     assert!(!output.status.success());
     // `from_utf8_lossy` reads bytes as text, replacing anything that isn't UTF-8.
     let errors = String::from_utf8_lossy(&output.stderr);
@@ -293,4 +300,47 @@ fn a_missing_posts_folder_stops_the_app_at_startup() {
         errors.contains("no-such-folder/posts: can't read the posts folder"),
         "stderr was: {errors}"
     );
+}
+
+#[test]
+fn check_posts_lists_the_posts_the_site_would_show() {
+    let posts = format!("{FIXTURE_CONTENT}/posts");
+    let output = run_to_exit(&["check-posts", &posts], &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "stderr was: {stderr}");
+    // Only the published post: drafts are hidden, as on the live site.
+    assert_eq!(stdout, "test-post\n");
+    assert!(
+        stderr.contains("2 post(s) checked, 1 shown, 1 draft(s) hidden"),
+        "stderr was: {stderr}"
+    );
+}
+
+#[test]
+fn check_posts_fails_on_a_broken_post_and_names_it() {
+    let broken = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/broken-posts");
+    let output = run_to_exit(&["check-posts", broken], &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // `code()` is the exit code, or `None` if a signal ended the process.
+    assert_eq!(output.status.code(), Some(1), "stderr was: {stderr}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        stderr.contains("no-settings.md: must start with a +++ line"),
+        "stderr was: {stderr}"
+    );
+}
+
+#[test]
+fn other_arguments_print_the_usage_and_start_nothing() {
+    // A slice of slices: each case is a list of arguments of its own length.
+    let cases: [&[&str]; 3] = [&["check-posts"], &["serve"], &["check-posts", "a", "b"]];
+    for args in cases {
+        let output = run_to_exit(args, &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.starts_with("usage: portfolio"), "{args:?}: {stderr}");
+        // No server started: it would have logged its "listening" line here.
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
 }

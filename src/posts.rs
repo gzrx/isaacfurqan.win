@@ -287,17 +287,18 @@ mod tests {
         }
     }
 
-    /// The sample post the tests read, `tests/fixtures/content/posts/`.
+    /// The posts the tests read, in `tests/fixtures/content/posts/`: a
+    /// published test post and the sample post, a draft.
     fn fixture_posts() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/content/posts")
     }
 
     #[test]
-    fn the_sample_post_loads() {
+    fn the_fixture_posts_load() {
         let posts = load_dir(&fixture_posts()).unwrap();
-        assert_eq!(posts.len(), 1);
-        assert_eq!(posts[0].slug, "sample-post");
-        assert!(posts[0].draft);
+        let slugs: Vec<&str> = posts.iter().map(|post| post.slug.as_str()).collect();
+        assert_eq!(slugs, ["test-post", "sample-post"]);
+        assert!(posts[1].draft);
     }
 
     #[test]
