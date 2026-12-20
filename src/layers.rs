@@ -11,12 +11,16 @@ use std::time::Duration;
 
 use axum::{
     Router,
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{Extensions, HeaderMap, HeaderValue, StatusCode, Version, header},
     middleware,
     response::Response,
 };
 use tower::ServiceBuilder;
 use tower_http::{
+    compression::{
+        CompressionLayer,
+        predicate::{Predicate, SizeAbove},
+    },
     limit::RequestBodyLimitLayer,
     timeout::TimeoutLayer,
     trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer},
@@ -58,6 +62,16 @@ const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; base-uri 'none'; \
 /// the HTTP standard: RFC 9111, section 5.2.2.6.
 const NO_TRANSFORM: &str = "no-transform";
 
+/// The kinds of response worth compressing: our text formats.
+///
+/// Not the resume: a PDF is compressed inside already, and PDF viewers ask
+/// for byte ranges of the file, which only make sense uncompressed.
+const COMPRESSIBLE_TYPES: [&str; 3] = ["text/html", "text/css", "application/atom+xml"];
+
+/// Below this many bytes, compressing saves too little to be worth the work
+/// (gzip adds about 20 bytes of its own).
+const MIN_COMPRESS_BYTES: u64 = 256;
+
 /// Wraps the router in our middleware.
 ///
 /// `ServiceBuilder` lists the layers from the outside in: the first one sees
@@ -80,6 +94,22 @@ pub fn wrap(router: Router, limiter: RateLimiter) -> Router {
             .layer(middleware::map_response(security_headers))
             // Asks Cloudflare not to add its own scripts to our HTML pages.
             .layer(middleware::map_response(no_transform_for_html))
+            // Gzips text responses for browsers that say they accept it
+            // (`Accept-Encoding: gzip`). Cloudflare used to do this for us,
+            // but `no-transform` (above) stops it, so the app does it now.
+            // Responses that vary this way get `Vary: accept-encoding`, so
+            // caches keep the two versions apart.
+            //
+            // `and` combines two tests: big enough, and one of our types.
+            //
+            // A known attack on compression, BREACH, needs a secret (such as a
+            // login token) inside a page an attacker can make the browser load
+            // many times. Our pages hold no secrets. Revisit if forms or
+            // logins ever arrive.
+            .layer(
+                CompressionLayer::new()
+                    .compress_when(SizeAbove::new(MIN_COMPRESS_BYTES).and(is_compressible_type)),
+            )
             // Answers "429 Too Many Requests" to a visitor who sends requests
             // too fast (see rate_limit.rs). Early, so a flood costs little work.
             .layer(middleware::from_fn_with_state(limiter, rate_limit::limit))
@@ -134,6 +164,28 @@ async fn security_headers<B>(mut response: Response<B>) -> Response<B> {
     // `frame-ancestors`.
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     response
+}
+
+/// Whether a response is one of the COMPRESSIBLE_TYPES, judged by its
+/// Content-Type.
+///
+/// tower-http accepts any function with exactly these four parameters as a
+/// "predicate" (a yes/no test). We only need the headers; a leading `_`
+/// tells the compiler the others are unused on purpose.
+fn is_compressible_type(
+    _status: StatusCode,
+    _version: Version,
+    headers: &HeaderMap,
+    _extensions: &Extensions,
+) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|content_type| {
+            COMPRESSIBLE_TYPES
+                .iter()
+                .any(|compressible| content_type.starts_with(compressible))
+        })
 }
 
 /// Asks Cloudflare to deliver our HTML pages exactly as the app wrote them.
@@ -209,7 +261,7 @@ mod tests {
     // Logging is tested in tests/server.rs, against the real program: see the
     // comment there for why an in-process logging test would be flaky.
     use axum::{
-        body::{Body, Bytes},
+        body::{Body, Bytes, to_bytes},
         http::Request,
         response::Html,
         routing::{get, post},
@@ -224,6 +276,13 @@ mod tests {
             .route("/hello", get(|| async { "hi" }))
             // An HTML page, like the ones Maud makes.
             .route("/page", get(|| async { Html("<p>hi</p>") }))
+            // The same, but long enough to be worth compressing.
+            .route("/long-page", get(|| async { Html(long_text()) }))
+            // A long PDF, which must never be compressed.
+            .route(
+                "/long.pdf",
+                get(|| async { ([(header::CONTENT_TYPE, "application/pdf")], long_text()) }),
+            )
             // A handler that takes a minute, far longer than REQUEST_TIMEOUT.
             .route(
                 "/slow",
@@ -238,6 +297,11 @@ mod tests {
                 post(|body: Bytes| async move { body.len().to_string() }),
             );
         wrap(routes, RateLimiter::default())
+    }
+
+    /// 2,000 bytes of text that compresses well.
+    fn long_text() -> String {
+        "<p>Hello, compression.</p>".repeat(80)
     }
 
     /// Sends one request through the layers and returns the response.
@@ -347,6 +411,57 @@ mod tests {
         // there's nothing to ask for.
         let text = get_path("/hello").await;
         assert!(text.headers().get(header::CACHE_CONTROL).is_none());
+    }
+
+    /// A GET request that says the client accepts gzip, as browsers do.
+    async fn get_accepting_gzip(path: &str) -> Response {
+        let request = Request::get(path)
+            .header(header::ACCEPT_ENCODING, "gzip")
+            .body(Body::empty())
+            .unwrap();
+        send(request).await
+    }
+
+    /// A response header as text, or "" if it's missing.
+    fn header_text(response: &Response, name: header::HeaderName) -> &str {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+    }
+
+    #[tokio::test]
+    async fn long_html_is_gzipped_for_clients_that_accept_it() {
+        let response = get_accepting_gzip("/long-page").await;
+        assert_eq!(header_text(&response, header::CONTENT_ENCODING), "gzip");
+        assert_eq!(header_text(&response, header::VARY), "accept-encoding");
+        // Still asks Cloudflare to leave it alone.
+        assert_eq!(header_text(&response, header::CACHE_CONTROL), NO_TRANSFORM);
+
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        // Every gzip stream starts with these two bytes (its "magic number").
+        assert_eq!(&body[..2], &[0x1f, 0x8b]);
+        assert!(body.len() < long_text().len() / 4, "{} bytes", body.len());
+    }
+
+    #[tokio::test]
+    async fn nothing_is_compressed_for_clients_that_dont_ask() {
+        let response = get_path("/long-page").await;
+        assert_eq!(header_text(&response, header::CONTENT_ENCODING), "");
+    }
+
+    #[tokio::test]
+    async fn pdfs_and_short_responses_are_not_compressed() {
+        for path in ["/long.pdf", "/page"] {
+            let response = get_accepting_gzip(path).await;
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                header_text(&response, header::CONTENT_ENCODING),
+                "",
+                "{path}"
+            );
+        }
     }
 
     /// Runs `add_no_transform` on headers that hold `cache_control` (or no
