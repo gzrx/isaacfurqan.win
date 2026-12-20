@@ -12,7 +12,7 @@
 //! - `pages`: the HTML
 //! - `assets`: the stylesheet and its fingerprinted address
 //! - `feed`: the blog's Atom feed
-//! - `posts`: the blog posts, read from `posts/`
+//! - `posts`: the blog posts, read from the content folder at startup
 
 // `mod x;` tells the compiler "there is a module in src/x.rs". Without
 // this line the file isn't part of the program at all.
@@ -50,9 +50,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `from_env` returns `Result<Config, String>`. `?` converts the `String`
     // error into the `Box<dyn Error>` that `main` returns.
     let config = Config::from_env()?;
-    // Read every blog post now: a broken one stops the app here, with a
-    // message that names the file. `Arc` lets every request share them.
-    let blog = Arc::new(Blog::new(posts::load_all()?, config.show_drafts));
+    // Read every blog post now, from the `posts` folder in the content
+    // folder: a broken one stops the app here, with a message that names the
+    // file. `join` adds a name to a path. `Arc` lets every request share them.
+    let posts = posts::load_dir(&config.content_dir.join("posts"))?;
+    let blog = Arc::new(Blog::new(posts, config.show_drafts));
     // Catch SIGTERM and Ctrl+C from here on (see shutdown.rs), before the
     // "listening" line below tells anyone we're ready.
     let stop = shutdown::on_stop_signal()?;
