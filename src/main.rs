@@ -1,6 +1,7 @@
 //! The portfolio website served at https://isaacfurqan.win.
 //!
-//! `main.rs` only starts the server. The rest lives in modules:
+//! `main.rs` reads the command line, then starts the server or checks the
+//! blog posts. The rest lives in modules:
 //! - `config`: settings from environment variables
 //! - `logging`: what the server prints while it runs
 //! - `routes`: which URL runs which code
@@ -29,21 +30,89 @@ mod rate_limit;
 mod routes;
 mod shutdown;
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{env, error::Error, net::SocketAddr, path::Path, process::ExitCode, sync::Arc};
 
 use tokio::net::TcpListener;
 use tracing::info;
 
 use crate::{config::Config, posts::Blog, rate_limit::RateLimiter};
 
-// `#[tokio::main]` turns `async fn main` into a normal `fn main` that starts the
-// Tokio runtime (the engine that runs async code) and runs our code on it.
-//
-// `Result<(), Box<dyn std::error::Error>>` means: "returns nothing on success, or
-// any kind of error". Together with `?` below, a failure (e.g. the port is
-// already taken) ends the program with an error message instead of a panic.
+/// How to run the program, printed when the arguments don't fit.
+const USAGE: &str = "usage: portfolio                       serve the website
+       portfolio check-posts <folder>   check the blog posts in <folder>";
+
+/// Picks what to do from the command-line arguments.
+///
+/// `ExitCode` is what the program reports to whoever started it: 0 for
+/// success, anything else for a failure. Scripts and systemd read it.
+fn main() -> ExitCode {
+    // `env::args()` gives the program's own name first, then each argument.
+    // `skip(1)` drops the name. (It panics on an argument that isn't valid
+    // UTF-8; `env::args_os` wouldn't, but ours are plain words and paths.)
+    let args: Vec<String> = env::args().skip(1).collect();
+
+    // A *slice pattern* matches the list by its shape: `[]` is no arguments,
+    // `[command, folder]` exactly two. The `if` after it (a *match guard*)
+    // adds a condition the pattern alone can't express.
+    let result = match args.as_slice() {
+        [] => serve(),
+        [command, folder] if command == "check-posts" => check_posts(Path::new(folder)),
+        // Anything else is a mistake, including arguments the app used to
+        // ignore. Better to stop than to start a server nobody asked for.
+        // Exit code 2 is the usual one for "used wrongly".
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            // `eprintln!` prints to stderr, where error messages belong, so
+            // they never mix with what a command prints on stdout.
+            eprintln!("portfolio: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `portfolio check-posts <folder>`: reads the posts in `folder` with the
+/// code the site runs at startup, and fails if one is broken.
+///
+/// Publishing runs it before new posts replace the live ones. It prints for
+/// two readers:
+/// - stdout: the slug of each post the live site would show, one per line,
+///   so a script can check afterwards that each one's page answers;
+/// - stderr: a summary for the person running it.
+fn check_posts(folder: &Path) -> Result<(), Box<dyn Error>> {
+    let posts = posts::load_dir(folder)?;
+    let checked = posts.len();
+    // The same filter the live site uses: drafts hidden.
+    let blog = Blog::new(posts, false);
+    for post in blog.posts() {
+        println!("{}", post.slug);
+    }
+    let shown = blog.posts().len();
+    eprintln!(
+        "{}: {checked} post(s) checked, {shown} shown, {} draft(s) hidden",
+        folder.display(),
+        checked - shown
+    );
+    Ok(())
+}
+
+/// Runs the website until SIGTERM or Ctrl+C.
+///
+/// `#[tokio::main]` turns this `async fn` into a normal function that starts
+/// the Tokio runtime (the engine that runs async code) and runs our code on
+/// it. It works on any function, not just `main`, so `check-posts` never
+/// starts a runtime it doesn't need.
+///
+/// `Result<(), Box<dyn Error>>` means: "returns nothing on success, or any
+/// kind of error". Together with `?` below, a failure (e.g. the port is
+/// already taken) ends up in `main`, which prints it and exits with 1.
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn serve() -> Result<(), Box<dyn Error>> {
     // First, so that everything after this can log.
     logging::init();
 
