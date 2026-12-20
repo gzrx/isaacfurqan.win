@@ -28,7 +28,10 @@ use crate::markdown;
 /// misspelt file name is a build error. To add a post, put its file in
 /// `posts/` and add a line here. A test fails if a file is missing from
 /// this list.
-const POST_FILES: &[(&str, &str)] = &[("sample-post", include_str!("../posts/sample-post.md"))];
+const POST_FILES: &[(&str, &str)] = &[
+    ("hello-world", include_str!("../posts/hello-world.md")),
+    ("sample-post", include_str!("../posts/sample-post.md")),
+];
 
 /// A blog post, read from its file.
 #[derive(Debug)]
