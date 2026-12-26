@@ -234,6 +234,45 @@ fn project_details(project: &Project) -> Html {
     }
 }
 
+/// The resume, `/resume`.
+///
+/// `text: String` is moved in, not borrowed: the resume is read anew for each
+/// request, so this page is the only one that needs it, and nothing has to be
+/// copied.
+pub fn resume(text: String) -> Html {
+    layout(
+        "Resume | Isaac Furqan",
+        html! {
+            // `download` makes the browser save the file, under this name,
+            // instead of opening it.
+            p { a href="/resume.pdf" download="isaac-furqan-resume.pdf" { "Download PDF" } }
+            article {
+                // HTML that markdown.rs made, as in `blog_post` above. It
+                // starts with the `<h1>`, the name.
+                (Html::from_already_escaped(text))
+            }
+        },
+    )
+}
+
+/// The page for when something on our side is broken.
+///
+/// It doesn't say what: that's in the log, for us, and none of a visitor's
+/// business.
+pub fn server_error() -> Html {
+    layout(
+        "Something went wrong | Isaac Furqan",
+        html! {
+            h1 { "Something went wrong" }
+            p {
+                "This page can't be shown right now. Please try again later, or "
+                a href="/" { "go to the home page" }
+                "."
+            }
+        },
+    )
+}
+
 /// The page for any address that doesn't exist.
 pub fn not_found() -> Html {
     layout(

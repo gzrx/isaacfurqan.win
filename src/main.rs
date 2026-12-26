@@ -16,6 +16,7 @@
 //! - `feed`: the blog's Atom feed
 //! - `posts`: the blog posts, read from the content folder at startup
 //! - `projects`: the projects, read the same way
+//! - `resume`: the resume page, read from its file on every request
 
 // `mod x;` tells the compiler "there is a module in src/x.rs". Without
 // this line the file isn't part of the program at all.
@@ -31,6 +32,7 @@ mod pages;
 mod posts;
 mod projects;
 mod rate_limit;
+mod resume;
 mod routes;
 mod shutdown;
 
