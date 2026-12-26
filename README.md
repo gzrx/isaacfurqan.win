@@ -2,7 +2,7 @@
 
 The source of my portfolio website, [isaacfurqan.win](https://isaacfurqan.win), written in Rust.
 
-**Status:** live at [isaacfurqan.win](https://isaacfurqan.win) and still under construction. The resume and the blog are up; projects come next.
+**Status:** live at [isaacfurqan.win](https://isaacfurqan.win) and still under construction. The resume and the blog are up; the projects page is next.
 
 ## Stack
 - [Axum](https://github.com/tokio-rs/axum) web server on the [Tokio](https://tokio.rs) async runtime
@@ -20,12 +20,12 @@ cargo clippy --all-targets -- -D warnings   # lints; must be clean
 cargo fmt                                   # format the code
 ```
 
-The resume and the blog posts aren't in git: they're content, read from the content folder (`content/` by default, git-ignored). The app needs a `posts` folder in it, even an empty one, and stops with an error if there's none:
+The resume, the blog posts and the projects aren't in git: they're content, read from the content folder (`content/` by default, git-ignored). The app needs a `posts` and a `projects` folder in it, even empty ones, and stops with an error if one is missing:
 
 ```sh
-mkdir -p content/posts                                  # an empty blog
+mkdir -p content/posts content/projects                 # an empty blog and project list
 cp <resume repo>/out/web.pdf content/resume.pdf         # for /resume.pdf
-PORTFOLIO_CONTENT_DIR=tests/fixtures/content cargo run  # or: the test resume and test posts
+PORTFOLIO_CONTENT_DIR=tests/fixtures/content cargo run  # or: the test resume, posts and projects
 ```
 
 ## Settings
@@ -34,8 +34,8 @@ Read from environment variables at startup. The defaults suit local development.
 | Variable | Default | What it sets |
 |---|---|---|
 | `PORTFOLIO_ADDR` | `127.0.0.1:8080` | The address and port to listen on |
-| `PORTFOLIO_CONTENT_DIR` | `content` | The folder with content that isn't in git: `resume.pdf` and the blog posts in `posts/` |
-| `PORTFOLIO_SHOW_DRAFTS` | `0` | `1` shows draft blog posts, to preview one locally |
+| `PORTFOLIO_CONTENT_DIR` | `content` | The folder with content that isn't in git: `resume.pdf`, the blog posts in `posts/` and the projects in `projects/` |
+| `PORTFOLIO_SHOW_DRAFTS` | `0` | `1` shows draft posts and projects, to preview one locally |
 
 ## Writing a post
 Posts aren't in this repo. Like the resume, they're content: the app reads every `posts/<slug>.md` in its content folder once, at startup. Publishing a post needs a restart, not a release. [`tests/fixtures/content/posts/sample-post.md`](tests/fixtures/content/posts/sample-post.md) shows the format:
