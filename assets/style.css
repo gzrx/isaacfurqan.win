@@ -37,7 +37,9 @@ a {
 
 header nav {
   display: flex;
-  gap: 1.25rem;
+  /* On a narrow phone, links that don't fit go to the next line. */
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
 }
 
 /* The site name on the left, any other links pushed to the right. */
@@ -59,23 +61,51 @@ h1 {
   list-style: none;
 }
 
-/* The blog's post list: date above the title, summary below. */
-.posts {
+/* The post list and the project list: date above the title, summary below.
+   `>` is "directly inside": a project has lists of its own (its tags and
+   links), and their items must not get these margins. */
+.posts,
+.projects {
   padding: 0;
   list-style: none;
 }
 
-.posts li {
+.posts > li,
+.projects > li {
   margin: 2rem 0;
 }
 
-.posts h2 {
+.posts h2,
+.projects h2 {
   margin: 0;
   font-size: 1.25rem;
 }
 
-.posts p {
+.posts p,
+.projects p {
   margin: 0.25rem 0 0;
+}
+
+/* A project's tags and links sit close to its text. */
+.projects .tags,
+.projects .links {
+  margin: 0.5rem 0 0;
+}
+
+/* Tags: small boxes in a row that wraps. */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.tags li {
+  padding: 0.1rem 0.5rem;
+  border-radius: 4px;
+  background: var(--code-bg);
 }
 
 .meta {

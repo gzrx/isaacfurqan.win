@@ -29,10 +29,6 @@ mod logging;
 mod markdown;
 mod pages;
 mod posts;
-// Nothing uses the projects until there's a page for them, and the compiler
-// warns about unused code. `expect` says "I know", and turns into a warning
-// itself once it's no longer true, so it can't be forgotten here.
-#[cfg_attr(not(test), expect(dead_code, reason = "the page comes next"))]
 mod projects;
 mod rate_limit;
 mod routes;
@@ -43,7 +39,9 @@ use std::{env, error::Error, net::SocketAddr, path::Path, process::ExitCode, syn
 use tokio::net::TcpListener;
 use tracing::info;
 
-use crate::{config::Config, posts::Blog, rate_limit::RateLimiter};
+use crate::{
+    config::Config, posts::Blog, projects::Projects, rate_limit::RateLimiter, routes::AppState,
+};
 
 /// How to run the program, printed when the arguments don't fit.
 const USAGE: &str = "usage: portfolio                       serve the website
@@ -127,11 +125,16 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     // `from_env` returns `Result<Config, String>`. `?` converts the `String`
     // error into the `Box<dyn Error>` that `main` returns.
     let config = Config::from_env()?;
-    // Read every blog post now, from the `posts` folder in the content
-    // folder: a broken one stops the app here, with a message that names the
-    // file. `join` adds a name to a path. `Arc` lets every request share them.
+    // Read every blog post and project now, from the `posts` and `projects`
+    // folders in the content folder: a broken file stops the app here, with a
+    // message that names it. `join` adds a name to a path. `Arc` lets every
+    // request share them.
     let posts = posts::load_dir(&config.content_dir.join("posts"))?;
-    let blog = Arc::new(Blog::new(posts, config.show_drafts));
+    let projects = projects::load_dir(&config.content_dir.join("projects"))?;
+    let state = AppState {
+        blog: Arc::new(Blog::new(posts, config.show_drafts)),
+        projects: Arc::new(Projects::new(projects, config.show_drafts)),
+    };
     // Catch SIGTERM and Ctrl+C from here on (see shutdown.rs), before the
     // "listening" line below tells anyone we're ready.
     let stop = shutdown::on_stop_signal()?;
@@ -141,9 +144,9 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     // rate limiter's memory small. `clone()` copies only the `Arc` pointer
     // inside, so the task and the middleware share the same buckets.
     tokio::spawn(limiter.clone().forget_idle_visitors());
-    // `Arc::clone` makes a second pointer to the same posts, so `main` can
-    // still count them below.
-    let app = layers::wrap(routes::router(&config, Arc::clone(&blog)), limiter);
+    // `state.clone()` copies the two `Arc` pointers inside, not the posts and
+    // projects, so we can still count them below.
+    let app = layers::wrap(routes::router(&config, state.clone()), limiter);
 
     // The default address, 127.0.0.1, is loopback: only programs on the same
     // machine can connect. On the VPS the Cloudflare tunnel is the only one that will.
@@ -162,8 +165,9 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     );
     // After the "listening" line, which the tests and the deploy expect first.
     info!(
-        "{} blog posts shown, drafts {}",
-        blog.posts().len(),
+        "{} blog posts and {} projects shown, drafts {}",
+        state.blog.posts().len(),
+        state.projects.all().len(),
         if config.show_drafts {
             "included"
         } else {

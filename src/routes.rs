@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    extract::{Path, State},
+    extract::{FromRef, Path, State},
     http::{HeaderValue, StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
@@ -18,6 +18,7 @@ use crate::{
     config::Config,
     feed, pages,
     posts::Blog,
+    projects::Projects,
 };
 
 /// How long browsers and Cloudflare may keep the stylesheet: a year, the
@@ -33,17 +34,45 @@ const STYLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 /// enough for Cloudflare to answer most requests itself.
 const RESUME_CACHE_CONTROL: &str = "public, max-age=300";
 
+/// The router's *state*: everything the handlers share.
+///
+/// Requests run on several threads at once, and each needs the posts or the
+/// projects. An `Arc` ("atomically reference counted") lets them all share
+/// one copy: cloning it copies a pointer and adds one to a counter, never the
+/// posts. When the last clone goes away, the posts are freed.
+///
+/// axum clones the state for each request. The derived `Clone` clones each
+/// field, so here that's two pointers.
+#[derive(Clone)]
+pub struct AppState {
+    pub blog: Arc<Blog>,
+    pub projects: Arc<Projects>,
+}
+
+/// How to get the blog out of the whole state.
+///
+/// A handler that asks for `State<Arc<Blog>>` wants only a part of
+/// `AppState`. axum gets it through its `FromRef` trait: "make this type from
+/// a reference to that one". So a blog handler names the one thing it needs,
+/// and doesn't change when the state grows.
+impl FromRef<AppState> for Arc<Blog> {
+    fn from_ref(state: &AppState) -> Arc<Blog> {
+        Arc::clone(&state.blog)
+    }
+}
+
+/// The same for the projects.
+impl FromRef<AppState> for Arc<Projects> {
+    fn from_ref(state: &AppState) -> Arc<Projects> {
+        Arc::clone(&state.projects)
+    }
+}
+
 /// Builds the router: the table of paths and the handler for each.
 ///
 /// `config: &Config` borrows the settings: the router only needs to read
-/// them once, while it's being built.
-///
-/// `blog: Arc<Blog>` is moved in. Every request needs the posts, and
-/// requests run on several threads at once. An `Arc` ("atomically reference
-/// counted") lets them all share one copy: cloning it copies a pointer and
-/// adds one to a counter, never the posts. When the last clone goes away,
-/// the posts are freed.
-pub fn router(config: &Config, blog: Arc<Blog>) -> Router {
+/// them once, while it's being built. `state` is moved in: the router keeps it.
+pub fn router(config: &Config, state: AppState) -> Router {
     Router::new()
         .route("/", get(home))
         .route("/healthz", get(healthz))
@@ -57,6 +86,7 @@ pub fn router(config: &Config, blog: Arc<Blog>) -> Router {
         // (A slug can't contain a dot anyway.)
         .route("/blog/feed.xml", get(blog_feed))
         .route("/blog/{slug}", get(blog_post))
+        .route("/projects", get(projects_index))
         // Content, unlike code, lives on disk and changes without a new release.
         // `ServeFile` reads the file on every request and handles the details
         // PDF viewers rely on (content type, Last-Modified, range requests).
@@ -71,10 +101,9 @@ pub fn router(config: &Config, blog: Arc<Blog>) -> Router {
         )
         // Anything not matched above.
         .fallback(not_found)
-        // The router's *state*: a value every handler can ask for with
-        // `State(...)`. axum clones it for each request, which for an
-        // `Arc` is cheap.
-        .with_state(blog)
+        // Handlers can now ask for the state, or a part of it, with
+        // `State(...)`.
+        .with_state(state)
 }
 
 /// `GET /`: Maud's `Html` becomes a `200 OK` HTML response.
@@ -85,8 +114,8 @@ async fn home() -> Html {
 /// `GET /blog`: the list of posts.
 ///
 /// `State(blog): State<Arc<Blog>>` is an *extractor*: axum sees the type
-/// and hands the handler the router's state. The pattern `State(blog)`
-/// unwraps it, so `blog` is the `Arc<Blog>` itself.
+/// and hands the handler that part of the router's state. The pattern
+/// `State(blog)` unwraps it, so `blog` is the `Arc<Blog>` itself.
 async fn blog_index(State(blog): State<Arc<Blog>>) -> Html {
     pages::blog_index(blog.posts())
 }
@@ -121,6 +150,11 @@ async fn blog_post(
         // so a visitor can't tell that a draft exists.
         None => Err(not_found_page()),
     }
+}
+
+/// `GET /projects`: the list of projects.
+async fn projects_index(State(projects): State<Arc<Projects>>) -> Html {
+    pages::projects_index(projects.all())
 }
 
 /// `GET /healthz`: "is the app up?", for the deploy script and monitoring.
@@ -185,7 +219,7 @@ mod tests {
 
     // `super` is the parent module (the routes code above): import all of it.
     use super::*;
-    use crate::posts;
+    use crate::{posts, projects};
 
     /// Settings whose content folder is `dir`, relative to the repo root.
     fn config_with_content(dir: &str) -> Config {
@@ -214,19 +248,53 @@ mod tests {
         Arc::new(Blog::new(posts, show_drafts))
     }
 
+    /// Two projects and a draft, made up for the tests.
+    fn test_projects(show_drafts: bool) -> Arc<Projects> {
+        let projects = projects::load(&[
+            (
+                "full",
+                r#"+++
+title = "Fish & chips"
+date = "2025-12"
+role = "Lead Developer"
+summary = "With everything."
+tags = ["Rust", "C++"]
+repo = "https://example.com/repo"
+demo = "https://example.com/demo"
++++
+"#,
+            ),
+            ("bare", "+++\ntitle = \"Bare\"\ndate = \"2025-05\"\n+++\n"),
+            (
+                "secret",
+                "+++\ntitle = \"Secret\"\ndate = \"2026-01\"\ndraft = true\n+++\n",
+            ),
+        ])
+        .unwrap();
+        Arc::new(Projects::new(projects, show_drafts))
+    }
+
+    /// The state most tests use, with or without the drafts.
+    fn test_state(show_drafts: bool) -> AppState {
+        AppState {
+            blog: test_blog(show_drafts),
+            projects: test_projects(show_drafts),
+        }
+    }
+
     /// Sends one GET request straight into the router and returns the response.
     ///
     /// `unwrap()` means "I'm sure this is Ok; if not, panic". In app code that
     /// would crash the request, so we avoid it. In a test, a panic simply
     /// fails the test with a message, which is what we want.
     async fn get(config: &Config, path: &str) -> Response {
-        get_with_blog(config, test_blog(false), path).await
+        get_with_state(config, test_state(false), path).await
     }
 
-    /// The same, with a blog of the test's choice.
-    async fn get_with_blog(config: &Config, blog: Arc<Blog>, path: &str) -> Response {
+    /// The same, with posts and projects of the test's choice.
+    async fn get_with_state(config: &Config, state: AppState, path: &str) -> Response {
         let request = Request::get(path).body(Body::empty()).unwrap();
-        router(config, blog).oneshot(request).await.unwrap()
+        router(config, state).oneshot(request).await.unwrap()
     }
 
     /// Reads a whole response body as text.
@@ -386,7 +454,7 @@ mod tests {
     #[tokio::test]
     async fn drafts_show_when_asked_for_and_are_labelled() {
         let config = config_with_content("none");
-        let response = get_with_blog(&config, test_blog(true), "/blog/unfinished").await;
+        let response = get_with_state(&config, test_state(true), "/blog/unfinished").await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = body_text(response).await;
         assert!(
@@ -397,9 +465,75 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_blog_says_so() {
-        let blog = Arc::new(Blog::new(Vec::new(), false));
-        let response = get_with_blog(&config_with_content("none"), blog, "/blog").await;
+        // `..` fills in the other fields from another `AppState`.
+        let state = AppState {
+            blog: Arc::new(Blog::new(Vec::new(), false)),
+            ..test_state(false)
+        };
+        let response = get_with_state(&config_with_content("none"), state, "/blog").await;
         assert!(body_text(response).await.contains("No posts yet."));
+    }
+
+    #[tokio::test]
+    async fn projects_are_listed_with_what_they_have() {
+        let response = get(&config_with_content("none"), "/projects").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(header_value(&response, header::CONTENT_TYPE).starts_with("text/html"));
+        let body = body_text(response).await;
+        // Split where the second project starts: newest first, so "full" is
+        // before it and "bare" after.
+        let (full, bare) = body.split_once(r#"<li id="bare">"#).unwrap();
+        for part in [
+            r#"<li id="full">"#,
+            r#"<time datetime="2025-12">Dec 2025</time>"#,
+            "Lead Developer",
+            "Fish &amp; chips",
+            "With everything.",
+            "<li>Rust</li><li>C++</li>",
+            r#"<a href="https://example.com/repo">Source</a>"#,
+            r#"<a href="https://example.com/demo">Demo</a>"#,
+        ] {
+            assert!(full.contains(part), "no {part} in: {full}");
+        }
+        // Nothing left behind for what a project doesn't have.
+        assert!(bare.contains("May 2025"), "body was: {bare}");
+        for part in ["<ul", ">Source</a>", ">Demo</a>"] {
+            assert!(!bare.contains(part), "{part} in: {bare}");
+        }
+        assert!(!body.contains("Secret"), "body was: {body}");
+    }
+
+    #[tokio::test]
+    async fn draft_projects_show_when_asked_for_and_are_labelled() {
+        let config = config_with_content("none");
+        let response = get_with_state(&config, test_state(true), "/projects").await;
+        let body = body_text(response).await;
+        assert!(body.contains("Secret"), "body was: {body}");
+        assert!(
+            body.contains(r#"<span class="draft">Draft</span>"#),
+            "body was: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_project_list_says_so() {
+        let state = AppState {
+            projects: Arc::new(Projects::new(Vec::new(), false)),
+            ..test_state(false)
+        };
+        let response = get_with_state(&config_with_content("none"), state, "/projects").await;
+        assert!(body_text(response).await.contains("No projects yet."));
+    }
+
+    #[tokio::test]
+    async fn every_page_links_to_the_projects() {
+        for path in ["/", "/blog", "/no-such-page"] {
+            let body = body_text(get(&config_with_content("none"), path).await).await;
+            assert!(
+                body.contains(r#"<a href="/projects">Projects</a>"#),
+                "{path}: {body}"
+            );
+        }
     }
 
     #[tokio::test]

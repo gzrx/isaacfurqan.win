@@ -12,14 +12,15 @@
 //! process has its own memory, so the race can't happen.
 
 use std::{
+    env, fs,
     io::{BufRead, BufReader, Lines, Read, Write},
     net::TcpStream,
-    process::{Child, ChildStdout, Command, ExitStatus, Output, Stdio},
+    process::{self, Child, ChildStdout, Command, ExitStatus, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-/// The content folder the tests use: a test resume and the sample post.
+/// The content folder the tests use: a test resume, test posts and test projects.
 const FIXTURE_CONTENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/content");
 
 /// Waits for a process to exit. If it takes longer than `limit`, kills it and
@@ -298,6 +299,42 @@ fn a_missing_posts_folder_stops_the_app_at_startup() {
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(
         errors.contains("no-such-folder/posts: can't read this folder"),
+        "stderr was: {errors}"
+    );
+}
+
+#[test]
+fn projects_are_read_from_the_content_folder() {
+    // Two published projects and a draft, hidden by default.
+    let server = Server::start();
+    let response = server.get("/projects");
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK"),
+        "response was: {response}"
+    );
+    assert!(
+        response.contains("Test project"),
+        "response was: {response}"
+    );
+    assert!(
+        !response.contains("Sample project"),
+        "response was: {response}"
+    );
+}
+
+#[test]
+fn a_missing_projects_folder_stops_the_app_at_startup() {
+    // A content folder with posts but no projects. Git can't store an empty
+    // folder, so the test makes one.
+    let content = env::temp_dir().join(format!("portfolio-test-no-projects-{}", process::id()));
+    fs::create_dir_all(content.join("posts")).unwrap();
+    let output = run_to_exit(&[], &[("PORTFOLIO_CONTENT_DIR", content.to_str().unwrap())]);
+    // Clean up before the checks: a failed one would end the test here.
+    fs::remove_dir_all(&content).unwrap();
+    assert!(!output.status.success());
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        errors.contains("/projects: can't read this folder"),
         "stderr was: {errors}"
     );
 }

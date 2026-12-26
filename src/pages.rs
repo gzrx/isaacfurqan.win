@@ -8,7 +8,7 @@
 
 use maud::{DOCTYPE, Html, display, html};
 
-use crate::{assets::STYLE_PATH, posts::Post};
+use crate::{assets::STYLE_PATH, posts::Post, projects::Project};
 
 /// The frame every page shares: `<head>`, the navigation and the footer.
 ///
@@ -32,6 +32,7 @@ fn layout(title: &str, content: Html) -> Html {
                 header {
                     nav {
                         a href="/" { "Isaac Furqan" }
+                        a href="/projects" { "Projects" }
                         a href="/blog" { "Blog" }
                         a href="/resume.pdf" { "Resume" }
                     }
@@ -131,6 +132,75 @@ fn post_date(post: &Post) -> Html {
             time datetime=(display(post.date)) { (display(post.date)) }
             @if post.draft {
                 span.draft { "Draft" }
+            }
+        }
+    }
+}
+
+/// The project list, `/projects`.
+pub fn projects_index(projects: &[Project]) -> Html {
+    layout(
+        "Projects | Isaac Furqan",
+        html! {
+            h1 { "Projects" }
+            @if projects.is_empty() {
+                p { "No projects yet." }
+            } @else {
+                ul.projects {
+                    @for project in projects {
+                        // The `id` lets a link go straight to one project:
+                        // `/projects#my-project`.
+                        li id=(project.slug) {
+                            (project_meta(project))
+                            h2 { (project.title) }
+                            @if let Some(summary) = &project.summary {
+                                p { (summary) }
+                            }
+                            (project_details(project))
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/// A project's month and role, and a "Draft" label when drafts are being
+/// previewed.
+fn project_meta(project: &Project) -> Html {
+    html! {
+        p.meta {
+            time datetime=(project.date.iso()) { (display(project.date)) }
+            @if let Some(role) = &project.role {
+                " · " (role)
+            }
+            @if project.draft {
+                span.draft { "Draft" }
+            }
+        }
+    }
+}
+
+/// A project's tags and links. Whatever it doesn't have leaves nothing on
+/// the page, not even an empty list.
+fn project_details(project: &Project) -> Html {
+    html! {
+        @if !project.tags.is_empty() {
+            ul.tags {
+                @for tag in &project.tags {
+                    li { (tag) }
+                }
+            }
+        }
+        // `||` is "or", and `is_some` asks an `Option` whether it holds a value.
+        @if project.repo.is_some() || project.demo.is_some() {
+            ul.links {
+                @if let Some(repo) = &project.repo {
+                    li { a href=(repo) { "Source" } }
+                }
+                @if let Some(demo) = &project.demo {
+                    li { a href=(demo) { "Demo" } }
+                }
             }
         }
     }
