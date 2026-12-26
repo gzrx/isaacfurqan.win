@@ -1,7 +1,7 @@
 //! The portfolio website served at https://isaacfurqan.win.
 //!
-//! `main.rs` reads the command line, then starts the server or checks the
-//! blog posts. The rest lives in modules:
+//! `main.rs` reads the command line, then starts the server or checks a
+//! content folder. The rest lives in modules:
 //! - `config`: settings from environment variables
 //! - `logging`: what the server prints while it runs
 //! - `routes`: which URL runs which code
@@ -40,12 +40,16 @@ use tokio::net::TcpListener;
 use tracing::info;
 
 use crate::{
-    config::Config, posts::Blog, projects::Projects, rate_limit::RateLimiter, routes::AppState,
+    config::Config,
+    posts::{Blog, Post},
+    projects::{Project, Projects},
+    rate_limit::RateLimiter,
+    routes::AppState,
 };
 
 /// How to run the program, printed when the arguments don't fit.
-const USAGE: &str = "usage: portfolio                       serve the website
-       portfolio check-posts <folder>   check the blog posts in <folder>";
+const USAGE: &str = "usage: portfolio                         serve the website
+       portfolio check-content <folder>   check the posts and projects in <folder>";
 
 /// Picks what to do from the command-line arguments.
 ///
@@ -62,7 +66,7 @@ fn main() -> ExitCode {
     // adds a condition the pattern alone can't express.
     let result = match args.as_slice() {
         [] => serve(),
-        [command, folder] if command == "check-posts" => check_posts(Path::new(folder)),
+        [command, folder] if command == "check-content" => check_content(Path::new(folder)),
         // Anything else is a mistake, including arguments the app used to
         // ignore. Better to stop than to start a server nobody asked for.
         // Exit code 2 is the usual one for "used wrongly".
@@ -82,27 +86,47 @@ fn main() -> ExitCode {
     }
 }
 
-/// `portfolio check-posts <folder>`: reads the posts in `folder` with the
-/// code the site runs at startup, and fails if one is broken.
+/// Every post and every project in the content folder `folder`, drafts
+/// included. A broken file is an error that names it.
 ///
-/// Publishing runs it before new posts replace the live ones. It prints for
-/// two readers:
-/// - stdout: the slug of each post the live site would show, one per line,
-///   so a script can check afterwards that each one's page answers;
+/// The website and `check-content` both call this. So a folder that passes
+/// the check is one the website can start with.
+///
+/// It returns a *tuple*: two values of different types, without having to
+/// define a struct for a pair that's taken apart right away.
+fn load_content(folder: &Path) -> Result<(Vec<Post>, Vec<Project>), String> {
+    // `join` adds a name to a path.
+    let posts = posts::load_dir(&folder.join("posts"))?;
+    let projects = projects::load_dir(&folder.join("projects"))?;
+    Ok((posts, projects))
+}
+
+/// `portfolio check-content <folder>`: reads the content in `folder` with the
+/// code the site runs at startup, and fails if a file is broken.
+///
+/// Publishing runs it before new content replaces the old. It prints for two
+/// readers:
+/// - stdout: each post and project the live site would show, one per line, as
+///   `posts/<slug>` or `projects/<slug>`, so a script can check afterwards that
+///   the site lists them;
 /// - stderr: a summary for the person running it.
-fn check_posts(folder: &Path) -> Result<(), Box<dyn Error>> {
-    let posts = posts::load_dir(folder)?;
-    let checked = posts.len();
-    // The same filter the live site uses: drafts hidden.
+fn check_content(folder: &Path) -> Result<(), Box<dyn Error>> {
+    let (posts, projects) = load_content(folder)?;
+    let checked = posts.len() + projects.len();
+    // The same filters the live site uses: drafts hidden.
     let blog = Blog::new(posts, false);
+    let projects = Projects::new(projects, false);
     for post in blog.posts() {
-        println!("{}", post.slug);
+        println!("posts/{}", post.slug);
     }
-    let shown = blog.posts().len();
+    for project in projects.all() {
+        println!("projects/{}", project.slug);
+    }
+    let (blog, projects) = (blog.posts().len(), projects.all().len());
     eprintln!(
-        "{}: {checked} post(s) checked, {shown} shown, {} draft(s) hidden",
+        "{}: {checked} file(s) checked, {blog} post(s) and {projects} project(s) shown, {} draft(s) hidden",
         folder.display(),
-        checked - shown
+        checked - blog - projects
     );
     Ok(())
 }
@@ -111,7 +135,7 @@ fn check_posts(folder: &Path) -> Result<(), Box<dyn Error>> {
 ///
 /// `#[tokio::main]` turns this `async fn` into a normal function that starts
 /// the Tokio runtime (the engine that runs async code) and runs our code on
-/// it. It works on any function, not just `main`, so `check-posts` never
+/// it. It works on any function, not just `main`, so `check-content` never
 /// starts a runtime it doesn't need.
 ///
 /// `Result<(), Box<dyn Error>>` means: "returns nothing on success, or any
@@ -125,12 +149,9 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     // `from_env` returns `Result<Config, String>`. `?` converts the `String`
     // error into the `Box<dyn Error>` that `main` returns.
     let config = Config::from_env()?;
-    // Read every blog post and project now, from the `posts` and `projects`
-    // folders in the content folder: a broken file stops the app here, with a
-    // message that names it. `join` adds a name to a path. `Arc` lets every
-    // request share them.
-    let posts = posts::load_dir(&config.content_dir.join("posts"))?;
-    let projects = projects::load_dir(&config.content_dir.join("projects"))?;
+    // Read every blog post and project now: a broken file stops the app here,
+    // with a message that names it. `Arc` lets every request share them.
+    let (posts, projects) = load_content(&config.content_dir)?;
     let state = AppState {
         blog: Arc::new(Blog::new(posts, config.show_drafts)),
         projects: Arc::new(Projects::new(projects, config.show_drafts)),

@@ -61,19 +61,18 @@ The post, in Markdown.
 - **Markdown:** CommonMark, plus tables, strikethrough and footnotes. The title is the page's heading, so headings inside a post start at `##`. Raw HTML shows up as text; it's never passed through. Code blocks get a `language-x` class, with no highlighting.
 - **Only `<slug>.md` plain files** belong in the folder. Any other file, a folder or a symlink stops the app with an error that names it, and so does a broken post. An empty folder is an empty blog.
 
-Check and preview a folder of posts:
-
+## Checking and previewing content
 ```sh
-cargo run -- check-posts path/to/posts                          # check every post in it
-PORTFOLIO_CONTENT_DIR=path/to PORTFOLIO_SHOW_DRAFTS=1 cargo run  # preview them, drafts included
+cargo run -- check-content path/to/content                            # check every post and project in it
+PORTFOLIO_CONTENT_DIR=path/to/content PORTFOLIO_SHOW_DRAFTS=1 cargo run  # preview them, drafts included
 ```
 
-`check-posts` uses the same code as the site. It prints the slug of each post the live site would show on stdout, and a summary on stderr. If a post is broken, it names the file and exits with 1.
+`path/to/content` is the folder that holds `posts/` and `projects/`. `check-content` uses the same code as the site. It prints each post and project the live site would show on stdout (`posts/<slug>`, `projects/<slug>`), and a summary on stderr. If a file is broken, it names it and exits with 1.
 
 ## Where things are
 | Path | What |
 |---|---|
-| `src/main.rs` | Reads the command line, then starts the server or runs `check-posts` |
+| `src/main.rs` | Reads the command line, then starts the server or runs `check-content` |
 | `src/config.rs` | Settings from environment variables |
 | `src/logging.rs` | Log setup: one line per request on stdout |
 | `src/routes.rs` | Which URL runs which code |
@@ -89,7 +88,7 @@ PORTFOLIO_CONTENT_DIR=path/to PORTFOLIO_SHOW_DRAFTS=1 cargo run  # preview them,
 | `assets/style.css` | The stylesheet (compiled into the binary, served at an address with a fingerprint of its contents) |
 | `src/assets.rs` | The stylesheet's fingerprinted address |
 | `tests/server.rs` | End-to-end tests: they start the real program and send it requests |
-| `tests/fixtures/` | Test data: a content folder with a test resume, posts and projects, and a broken post |
+| `tests/fixtures/` | Test data: a content folder with a test resume, posts and projects, and two folders with a broken file |
 
 ## Release build
 The server runs a fully static Linux binary, so it doesn't depend on the server's C library version:
