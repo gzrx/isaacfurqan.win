@@ -87,6 +87,7 @@ pub fn router(config: &Config, state: AppState) -> Router {
         .route("/blog/feed.xml", get(blog_feed))
         .route("/blog/{slug}", get(blog_post))
         .route("/projects", get(projects_index))
+        .route("/projects/{slug}", get(project))
         // Content, unlike code, lives on disk and changes without a new release.
         // `ServeFile` reads the file on every request and handles the details
         // PDF viewers rely on (content type, Last-Modified, range requests).
@@ -155,6 +156,25 @@ async fn blog_post(
 /// `GET /projects`: the list of projects.
 async fn projects_index(State(projects): State<Arc<Projects>>) -> Html {
     pages::projects_index(projects.all())
+}
+
+/// `GET /projects/{slug}`: one project, or our 404 page.
+///
+/// Three things can go wrong: there's no such project, it's a hidden draft,
+/// or it has no text and so no page. `find` and `pages::project` both answer
+/// with an `Option`, so no `match` is needed, only a chain:
+/// - `and_then` passes a project that was found on to the next step, which
+///   can say `None` as well;
+/// - `ok_or_else` turns `Some(page)` into `Ok(page)`, and `None` into the
+///   `Err` that the closure makes.
+async fn project(
+    State(projects): State<Arc<Projects>>,
+    Path(slug): Path<String>,
+) -> Result<Html, (StatusCode, Html)> {
+    projects
+        .find(&slug)
+        .and_then(pages::project)
+        .ok_or_else(not_found_page)
 }
 
 /// `GET /healthz`: "is the app up?", for the deploy script and monitoring.
@@ -262,12 +282,14 @@ tags = ["Rust", "C++"]
 repo = "https://example.com/repo"
 demo = "https://example.com/demo"
 +++
+
+Some *Markdown*.
 "#,
             ),
             ("bare", "+++\ntitle = \"Bare\"\ndate = \"2025-05\"\n+++\n"),
             (
                 "secret",
-                "+++\ntitle = \"Secret\"\ndate = \"2026-01\"\ndraft = true\n+++\n",
+                "+++\ntitle = \"Secret\"\ndate = \"2026-01\"\ndraft = true\n+++\n\nNot yet.\n",
             ),
         ])
         .unwrap();
@@ -487,7 +509,7 @@ demo = "https://example.com/demo"
             r#"<li id="full">"#,
             r#"<time datetime="2025-12">Dec 2025</time>"#,
             "Lead Developer",
-            "Fish &amp; chips",
+            r#"<a href="/projects/full">Fish &amp; chips</a>"#,
             "With everything.",
             "<li>Rust</li><li>C++</li>",
             r#"<a href="https://example.com/repo">Source</a>"#,
@@ -495,12 +517,45 @@ demo = "https://example.com/demo"
         ] {
             assert!(full.contains(part), "no {part} in: {full}");
         }
-        // Nothing left behind for what a project doesn't have.
+        // Nothing left behind for what a project doesn't have, and no link
+        // to a page that doesn't exist.
         assert!(bare.contains("May 2025"), "body was: {bare}");
+        assert!(bare.contains("<h2>Bare</h2>"), "body was: {bare}");
         for part in ["<ul", ">Source</a>", ">Demo</a>"] {
             assert!(!bare.contains(part), "{part} in: {bare}");
         }
         assert!(!body.contains("Secret"), "body was: {body}");
+    }
+
+    #[tokio::test]
+    async fn a_project_with_a_text_has_its_own_page() {
+        let response = get(&config_with_content("none"), "/projects/full").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(header_value(&response, header::CONTENT_TYPE).starts_with("text/html"));
+        let body = body_text(response).await;
+        for part in [
+            "<title>Fish &amp; chips | Isaac Furqan</title>",
+            "<h1>Fish &amp; chips</h1>",
+            "Lead Developer",
+            r#"<a href="https://example.com/repo">Source</a>"#,
+            "<em>Markdown</em>",
+            r#"<a href="/projects">All projects</a>"#,
+        ] {
+            assert!(body.contains(part), "no {part} in: {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_draft_and_textless_projects_get_the_404_page() {
+        for path in [
+            "/projects/no-such-project",
+            "/projects/secret",
+            "/projects/bare",
+        ] {
+            let response = get(&config_with_content("none"), path).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            assert!(body_text(response).await.contains("Page not found"));
+        }
     }
 
     #[tokio::test]

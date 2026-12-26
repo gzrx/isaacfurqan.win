@@ -13,20 +13,24 @@
 //! repo = "https://github.com/me/my-project"
 //! demo = "https://example.com"
 //! +++
+//!
+//! More about the project, in Markdown.
 //! ```
 //!
-//! Only `title` and `date` are required.
+//! Only `title` and `date` are required. The Markdown is optional too: with
+//! it, the project gets a page of its own; without it, it's only in the list.
 
 use std::{fmt, path::Path};
 
 use serde::Deserialize;
 
-use crate::content;
+use crate::{content, markdown};
 
 /// A project, read from its file.
 #[derive(Debug)]
 pub struct Project {
-    /// The file's name without `.md`.
+    /// The file's name without `.md`, and the last part of its page's URL,
+    /// `/projects/<slug>`.
     pub slug: String,
     pub title: String,
     /// The month the project was finished, or last worked on.
@@ -43,6 +47,13 @@ pub struct Project {
     pub demo: Option<String>,
     /// A draft isn't shown on the live site.
     pub draft: bool,
+    /// The Markdown under the settings, turned into HTML. `None` if there
+    /// isn't any: then the project has no page of its own.
+    ///
+    /// An empty `String` could say the same, but it would be easy to forget
+    /// to check for it. With an `Option`, code can't get at the HTML without
+    /// dealing with `None`.
+    pub html: Option<String>,
 }
 
 /// The settings at the top of a project file. See `posts.rs` for how serde
@@ -182,12 +193,17 @@ impl Projects {
     pub fn all(&self) -> &[Project] {
         &self.projects
     }
+
+    /// The project with this slug, or `None` if there isn't one (or it's a
+    /// hidden draft).
+    pub fn find(&self, slug: &str) -> Option<&Project> {
+        self.projects.iter().find(|project| project.slug == slug)
+    }
 }
 
 /// Reads one project from its slug and its text.
 fn parse(slug: &str, text: &str) -> Result<Project, String> {
-    // `_` leaves out the Markdown after the settings: nothing shows it yet.
-    let (settings, _): (FrontMatter, &str) = content::split_settings(text)?;
+    let (settings, markdown): (FrontMatter, &str) = content::split_settings(text)?;
     if settings.title.trim().is_empty() {
         return Err(String::from("the title is empty"));
     }
@@ -203,6 +219,12 @@ fn parse(slug: &str, text: &str) -> Result<Project, String> {
             return Err(format!("{name} must start with https://, not {link:?}"));
         }
     }
+    // An empty line or two after the settings isn't a text.
+    let html = if markdown.trim().is_empty() {
+        None
+    } else {
+        Some(markdown::to_html(markdown))
+    };
     Ok(Project {
         slug: slug.to_string(),
         title: settings.title,
@@ -213,6 +235,7 @@ fn parse(slug: &str, text: &str) -> Result<Project, String> {
         repo: settings.repo,
         demo: settings.demo,
         draft: settings.draft,
+        html,
     })
 }
 
@@ -301,6 +324,21 @@ draft = true"#,
     }
 
     #[test]
+    fn the_markdown_is_optional() {
+        let settings = project_file("title = \"Thing\"\ndate = \"2025-12\"");
+        let project = parse("thing", &format!("{settings}\nSome *text*.\n")).unwrap();
+        assert_eq!(
+            project.html.as_deref(),
+            Some("<p>Some <em>text</em>.</p>\n")
+        );
+        // Nothing after the settings, or only empty lines: no page.
+        for rest in ["", "\n", "\n  \n\n"] {
+            let project = parse("thing", &format!("{settings}{rest}")).unwrap();
+            assert_eq!(project.html, None, "{rest:?}");
+        }
+    }
+
+    #[test]
     fn mistakes_in_the_settings_are_errors_that_name_the_file() {
         for settings in [
             // A typo in a setting's name.
@@ -370,7 +408,11 @@ draft = true"#,
         let shown = Projects::new(load(&files).unwrap(), false);
         assert_eq!(shown.all().len(), 1);
         assert_eq!(shown.all()[0].slug, "public");
+        assert!(shown.find("public").is_some());
+        assert!(shown.find("draft").is_none());
         let preview = Projects::new(load(&files).unwrap(), true);
         assert_eq!(preview.all().len(), 2);
+        assert!(preview.find("draft").is_some());
+        assert!(preview.find("no-such-project").is_none());
     }
 }

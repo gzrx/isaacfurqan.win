@@ -152,7 +152,14 @@ pub fn projects_index(projects: &[Project]) -> Html {
                         // `/projects#my-project`.
                         li id=(project.slug) {
                             (project_meta(project))
-                            h2 { (project.title) }
+                            h2 {
+                                // Only a project with a text has a page to link to.
+                                @if project.html.is_some() {
+                                    a href={ "/projects/" (project.slug) } { (project.title) }
+                                } @else {
+                                    (project.title)
+                                }
+                            }
                             @if let Some(summary) = &project.summary {
                                 p { (summary) }
                             }
@@ -163,6 +170,27 @@ pub fn projects_index(projects: &[Project]) -> Html {
             }
         },
     )
+}
+
+/// One project, `/projects/<slug>`, or `None` if it has no text and so no
+/// page of its own.
+pub fn project(project: &Project) -> Option<Html> {
+    // `as_ref` looks into the `Option` without taking the `String` out of the
+    // project. `?` returns `None` right away if there's nothing inside.
+    let text = project.html.as_ref()?;
+    Some(layout(
+        &format!("{} | Isaac Furqan", project.title),
+        html! {
+            article {
+                h1 { (project.title) }
+                (project_meta(project))
+                (project_details(project))
+                // HTML that markdown.rs made, as in `blog_post` above.
+                (Html::from_already_escaped(text.clone()))
+            }
+            p { a href="/projects" { "All projects" } }
+        },
+    ))
 }
 
 /// A project's month and role, and a "Draft" label when drafts are being
