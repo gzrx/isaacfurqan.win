@@ -82,7 +82,8 @@ PORTFOLIO_CONTENT_DIR=path/to PORTFOLIO_SHOW_DRAFTS=1 cargo run  # preview them,
 | `src/client_ip.rs` | The visitor's IP address, from Cloudflare's `CF-Connecting-IP` header |
 | `src/shutdown.rs` | Stopping cleanly on SIGTERM (systemd) or Ctrl+C |
 | `src/pages.rs` | The HTML pages |
-| `src/posts.rs` | Blog posts: reading `posts/*.md` from the content folder, and their settings |
+| `src/content.rs` | Reading content files: finding them in a folder, checking their names, splitting settings from Markdown |
+| `src/posts.rs` | Blog posts: their settings, their order and the drafts |
 | `src/markdown.rs` | Turning a post's Markdown into HTML |
 | `assets/style.css` | The stylesheet (compiled into the binary, served at an address with a fingerprint of its contents) |
 | `src/assets.rs` | The stylesheet's fingerprinted address |

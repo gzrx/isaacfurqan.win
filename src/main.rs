@@ -9,6 +9,7 @@
 //! - `rate_limit`: how many requests a visitor may send
 //! - `client_ip`: the visitor's IP address, as Cloudflare passes it on
 //! - `shutdown`: stopping cleanly on SIGTERM or Ctrl+C
+//! - `content`: reading content files from a folder
 //! - `markdown`: turning a post's Markdown into HTML
 //! - `pages`: the HTML
 //! - `assets`: the stylesheet and its fingerprinted address
@@ -20,6 +21,7 @@
 mod assets;
 mod client_ip;
 mod config;
+mod content;
 mod feed;
 mod layers;
 mod logging;

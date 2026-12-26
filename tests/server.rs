@@ -297,7 +297,7 @@ fn a_missing_posts_folder_stops_the_app_at_startup() {
     // `from_utf8_lossy` reads bytes as text, replacing anything that isn't UTF-8.
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(
-        errors.contains("no-such-folder/posts: can't read the posts folder"),
+        errors.contains("no-such-folder/posts: can't read this folder"),
         "stderr was: {errors}"
     );
 }
