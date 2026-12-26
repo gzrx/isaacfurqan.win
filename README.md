@@ -2,7 +2,7 @@
 
 The source of my portfolio website, [isaacfurqan.win](https://isaacfurqan.win), written in Rust.
 
-**Status:** live at [isaacfurqan.win](https://isaacfurqan.win) and still under construction. The resume and the blog are up; the projects page is next.
+**Status:** live at [isaacfurqan.win](https://isaacfurqan.win) and still under construction. The resume, the blog and the projects are up.
 
 ## Stack
 - [Axum](https://github.com/tokio-rs/axum) web server on the [Tokio](https://tokio.rs) async runtime
@@ -60,6 +60,32 @@ The post, in Markdown.
   - Any other setting is an error, so a typo can't go unnoticed.
 - **Markdown:** CommonMark, plus tables, strikethrough and footnotes. The title is the page's heading, so headings inside a post start at `##`. Raw HTML shows up as text; it's never passed through. Code blocks get a `language-x` class, with no highlighting.
 - **Only `<slug>.md` plain files** belong in the folder. Any other file, a folder or a symlink stops the app with an error that names it, and so does a broken post. An empty folder is an empty blog.
+
+## Writing a project
+Projects are content too, and work the same way: every `projects/<slug>.md` in the content folder is a project on `/projects`. [`tests/fixtures/content/projects/sample-project.md`](tests/fixtures/content/projects/sample-project.md) shows the format:
+
+```text
++++
+title = "The title"
+date = "2025-12"
+role = "Author"
+summary = "One sentence for the project list."
+tags = ["Rust", "Axum"]
+repo = "https://github.com/me/my-project"
+demo = "https://example.com"
+draft = true
++++
+
+More about the project, in Markdown.
+```
+
+- **Settings:** only `title` and `date` are required.
+  - `date`: a month, in quotes (TOML has no months of its own). `"2025-12"` is shown as "Dec 2025", and the newest project comes first.
+  - `role`, `summary`, `tags`: shown in the list.
+  - `repo`, `demo`: the "Source" and "Demo" links. They must start with `https://`.
+  - `draft = true`: hidden, as with a post.
+- **The text after the settings is optional.** With one, the project gets its own page, `/projects/<slug>`. Without one, it's only in the list.
+- The rules for file names, Markdown and unknown settings are the same as for posts.
 
 ## Checking and previewing content
 ```sh
