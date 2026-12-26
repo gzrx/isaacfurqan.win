@@ -34,7 +34,7 @@ fn layout(title: &str, content: Html) -> Html {
                         a href="/" { "Isaac Furqan" }
                         a href="/projects" { "Projects" }
                         a href="/blog" { "Blog" }
-                        a href="/resume.pdf" { "Resume" }
+                        a href="/resume" { "Resume" }
                     }
                 }
                 main { (content) }
@@ -245,8 +245,10 @@ pub fn resume(text: String) -> Html {
         html! {
             // `download` makes the browser save the file, under this name,
             // instead of opening it.
-            p { a href="/resume.pdf" download="isaac-furqan-resume.pdf" { "Download PDF" } }
-            article {
+            p.download {
+                a href="/resume.pdf" download="isaac-furqan-resume.pdf" { "Download PDF" }
+            }
+            article.resume {
                 // HTML that markdown.rs made, as in `blog_post` above. It
                 // starts with the `<h1>`, the name.
                 (Html::from_already_escaped(text))

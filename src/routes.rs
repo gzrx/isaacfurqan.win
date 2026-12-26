@@ -649,13 +649,15 @@ Some *Markdown*.
     }
 
     #[tokio::test]
-    async fn every_page_links_to_the_projects() {
+    async fn every_page_links_to_the_projects_and_the_resume() {
         for path in ["/", "/blog", "/no-such-page"] {
             let body = body_text(get(&config_with_content("none"), path).await).await;
-            assert!(
-                body.contains(r#"<a href="/projects">Projects</a>"#),
-                "{path}: {body}"
-            );
+            for link in [
+                r#"<a href="/projects">Projects</a>"#,
+                r#"<a href="/resume">Resume</a>"#,
+            ] {
+                assert!(body.contains(link), "{path}, no {link} in: {body}");
+            }
         }
     }
 

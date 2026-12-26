@@ -1,4 +1,4 @@
-//! Turning the Markdown of a post or a project into HTML.
+//! Turning the Markdown of a post, a project or the resume into HTML.
 //!
 //! pulldown-cmark reads Markdown as a stream of *events*: "a paragraph
 //! starts", "some text", "emphasis starts", "the paragraph ends", and so on.
