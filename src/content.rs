@@ -127,7 +127,8 @@ pub fn split_settings<S: DeserializeOwned>(text: &str) -> Result<(S, &str), Stri
 }
 
 /// The text between the `+++` lines and the text after them, or `None` if
-/// the file doesn't start with `+++` lines.
+/// the file doesn't start with `+++` lines. A file may end right after its
+/// settings, and the text after them is then empty.
 ///
 /// No new text is made: both parts are slices of `text`. Rust works out that
 /// they live as long as `text` does (lifetime elision).
@@ -136,6 +137,10 @@ fn split_front_matter(text: &str) -> Option<(&str, &str)> {
     // doesn't start with "+++"), return `None` right away.
     let rest = text.strip_prefix("+++\n")?;
     rest.split_once("\n+++\n")
+        // `or_else` runs only if that gave `None`: perhaps the file ends at
+        // the closing `+++`, without a line break after it. Some editors save
+        // files that way.
+        .or_else(|| Some((rest.strip_suffix("\n+++")?, "")))
 }
 
 /// Slugs end up in URLs, so they stick to characters that never need escaping.
@@ -283,6 +288,15 @@ mod tests {
         let (settings, markdown): (Settings, &str) = split_settings(text).unwrap();
         assert_eq!(settings.title, "Hi");
         assert_eq!(markdown, "\nThe text.\n");
+    }
+
+    #[test]
+    fn a_file_may_end_after_its_settings() {
+        for text in ["+++\ntitle = \"Hi\"\n+++\n", "+++\ntitle = \"Hi\"\n+++"] {
+            let (settings, markdown): (Settings, &str) = split_settings(text).unwrap();
+            assert_eq!(settings.title, "Hi");
+            assert_eq!(markdown, "", "{text:?}");
+        }
     }
 
     #[test]
