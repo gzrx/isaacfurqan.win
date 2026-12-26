@@ -108,6 +108,50 @@ h1 {
   background: var(--code-bg);
 }
 
+/* The resume. Its HTML comes from Markdown, so it has no classes of its own:
+   these rules find each part by its place. `h3 + p` is "the paragraph right
+   after an h3", which holds the role, the place and the dates. */
+.download {
+  margin: 2rem 0 0;
+}
+
+.resume h1 {
+  margin-top: 1rem;
+}
+
+.resume h2 {
+  margin-top: 2.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--muted);
+}
+
+.resume h3 {
+  margin: 1.5rem 0 0;
+}
+
+.resume h3 + p {
+  margin-top: 0.25rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.resume ul {
+  padding-left: 1.25rem;
+}
+
+/* On paper or in a saved PDF: only the resume, without the site around it. */
+@media print {
+  header,
+  footer,
+  .download {
+    display: none;
+  }
+
+  .resume h3 {
+    break-after: avoid;
+  }
+}
+
 .meta {
   color: var(--muted);
   font-size: 0.9rem;

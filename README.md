@@ -25,6 +25,7 @@ The resume, the blog posts and the projects aren't in git: they're content, read
 ```sh
 mkdir -p content/posts content/projects                 # an empty blog and project list
 cp <resume repo>/out/web.pdf content/resume.pdf         # for /resume.pdf
+cp <resume repo>/out/web.md content/resume.md           # for /resume
 PORTFOLIO_CONTENT_DIR=tests/fixtures/content cargo run  # or: the test resume, posts and projects
 ```
 
@@ -34,7 +35,7 @@ Read from environment variables at startup. The defaults suit local development.
 | Variable | Default | What it sets |
 |---|---|---|
 | `PORTFOLIO_ADDR` | `127.0.0.1:8080` | The address and port to listen on |
-| `PORTFOLIO_CONTENT_DIR` | `content` | The folder with content that isn't in git: `resume.pdf`, the blog posts in `posts/` and the projects in `projects/` |
+| `PORTFOLIO_CONTENT_DIR` | `content` | The folder with content that isn't in git: `resume.pdf` and `resume.md`, the blog posts in `posts/` and the projects in `projects/` |
 | `PORTFOLIO_SHOW_DRAFTS` | `0` | `1` shows draft posts and projects, to preview one locally |
 
 ## Writing a post
@@ -87,6 +88,11 @@ More about the project, in Markdown.
 - **The text after the settings is optional.** With one, the project gets its own page, `/projects/<slug>`. Without one, it's only in the list.
 - The rules for file names, Markdown and unknown settings are the same as for posts.
 
+## The resume
+Two files in the content folder, made from the same source outside this repo: `resume.pdf`, served at `/resume.pdf`, and `resume.md`, shown as a page at `/resume`. Both are read again on every request, so replacing them needs no restart. If a file is missing, its address answers 404.
+
+`resume.md` is plain Markdown with no settings on top. It starts with the page's heading (`# Name`). Under a `###` heading, the first paragraph is shown smaller and in grey: it's meant for the role, the place and the dates. [`tests/fixtures/content/resume.md`](tests/fixtures/content/resume.md) shows the format.
+
 ## Checking and previewing content
 ```sh
 cargo run -- check-content path/to/content                            # check every post and project in it
@@ -110,11 +116,12 @@ PORTFOLIO_CONTENT_DIR=path/to/content PORTFOLIO_SHOW_DRAFTS=1 cargo run  # previ
 | `src/content.rs` | Reading content files: finding them in a folder, checking their names, splitting settings from Markdown |
 | `src/posts.rs` | Blog posts: their settings, their order and the drafts |
 | `src/projects.rs` | Projects: the same, with their own settings |
-| `src/markdown.rs` | Turning a post's Markdown into HTML |
+| `src/resume.rs` | The resume page, read from its file on every request |
+| `src/markdown.rs` | Turning Markdown into HTML |
 | `assets/style.css` | The stylesheet (compiled into the binary, served at an address with a fingerprint of its contents) |
 | `src/assets.rs` | The stylesheet's fingerprinted address |
 | `tests/server.rs` | End-to-end tests: they start the real program and send it requests |
-| `tests/fixtures/` | Test data: a content folder with a test resume, posts and projects, and two folders with a broken file |
+| `tests/fixtures/` | Test data: a content folder with a test resume, posts and projects, and folders with a broken file |
 
 ## Release build
 The server runs a fully static Linux binary, so it doesn't depend on the server's C library version:
