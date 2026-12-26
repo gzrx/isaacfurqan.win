@@ -84,11 +84,12 @@ PORTFOLIO_CONTENT_DIR=path/to PORTFOLIO_SHOW_DRAFTS=1 cargo run  # preview them,
 | `src/pages.rs` | The HTML pages |
 | `src/content.rs` | Reading content files: finding them in a folder, checking their names, splitting settings from Markdown |
 | `src/posts.rs` | Blog posts: their settings, their order and the drafts |
+| `src/projects.rs` | Projects: the same, with their own settings |
 | `src/markdown.rs` | Turning a post's Markdown into HTML |
 | `assets/style.css` | The stylesheet (compiled into the binary, served at an address with a fingerprint of its contents) |
 | `src/assets.rs` | The stylesheet's fingerprinted address |
 | `tests/server.rs` | End-to-end tests: they start the real program and send it requests |
-| `tests/fixtures/` | Test data: a content folder with a test resume and two posts, and a broken post |
+| `tests/fixtures/` | Test data: a content folder with a test resume, posts and projects, and a broken post |
 
 ## Release build
 The server runs a fully static Linux binary, so it doesn't depend on the server's C library version:

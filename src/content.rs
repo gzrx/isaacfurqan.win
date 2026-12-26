@@ -16,7 +16,7 @@
 //!
 //! This module finds the files, checks their names and splits them. Which
 //! settings a file may have, and what becomes of it, is up to the module that
-//! asks: `posts.rs` for blog posts.
+//! asks: `posts.rs` for blog posts, `projects.rs` for projects.
 
 use std::{fs, path::Path};
 
