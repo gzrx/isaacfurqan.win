@@ -15,6 +15,7 @@
 //! - `assets`: the stylesheet and its fingerprinted address
 //! - `feed`: the blog's Atom feed
 //! - `posts`: the blog posts, read from the content folder at startup
+//! - `projects`: the projects, read the same way
 
 // `mod x;` tells the compiler "there is a module in src/x.rs". Without
 // this line the file isn't part of the program at all.
@@ -28,6 +29,11 @@ mod logging;
 mod markdown;
 mod pages;
 mod posts;
+// Nothing uses the projects until there's a page for them, and the compiler
+// warns about unused code. `expect` says "I know", and turns into a warning
+// itself once it's no longer true, so it can't be forgotten here.
+#[cfg_attr(not(test), expect(dead_code, reason = "the page comes next"))]
+mod projects;
 mod rate_limit;
 mod routes;
 mod shutdown;
