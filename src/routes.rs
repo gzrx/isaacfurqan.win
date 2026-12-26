@@ -1,6 +1,6 @@
 //! Which URL runs which code.
 
-use std::sync::Arc;
+use std::{path, sync::Arc};
 
 use axum::{
     Router,
@@ -12,6 +12,7 @@ use axum::{
 };
 use maud::Html;
 use tower_http::services::ServeFile;
+use tracing::error;
 
 use crate::{
     assets::{STYLE_CSS, STYLE_PATH},
@@ -19,6 +20,7 @@ use crate::{
     feed, pages,
     posts::Blog,
     projects::Projects,
+    resume,
 };
 
 /// How long browsers and Cloudflare may keep the stylesheet: a year, the
@@ -88,6 +90,16 @@ pub fn router(config: &Config, state: AppState) -> Router {
         .route("/blog/{slug}", get(blog_post))
         .route("/projects", get(projects_index))
         .route("/projects/{slug}", get(project))
+        // The resume page needs one thing no other handler does: where its file
+        // is. So this route gets a state of its own, right here, and
+        // `AppState` doesn't have to carry it.
+        //
+        // `Arc::from` turns the `PathBuf` into an `Arc<Path>`: like `Arc<Blog>`,
+        // cloning it for a request copies a pointer, not the text.
+        .route(
+            "/resume",
+            get(resume_page).with_state(Arc::from(config.content_dir.join("resume.md"))),
+        )
         // Content, unlike code, lives on disk and changes without a new release.
         // `ServeFile` reads the file on every request and handles the details
         // PDF viewers rely on (content type, Last-Modified, range requests).
@@ -175,6 +187,26 @@ async fn project(
         .find(&slug)
         .and_then(pages::project)
         .ok_or_else(not_found_page)
+}
+
+/// `GET /resume`: the resume as a page.
+///
+/// `path::Path` is the standard library's type for a file's path. The `Path`
+/// imported above is axum's extractor for a part of the URL: two types with
+/// the same name, told apart by the module in front.
+///
+/// The three outcomes of `resume::load` become three responses. A missing file
+/// is a 404, like any page that doesn't exist. A file that can't be read is
+/// our fault, not the visitor's, so it's a 500, and the reason goes to the log.
+async fn resume_page(State(file): State<Arc<path::Path>>) -> Result<Html, (StatusCode, Html)> {
+    match resume::load(&file).await {
+        Ok(Some(text)) => Ok(pages::resume(text)),
+        Ok(None) => Err(not_found_page()),
+        Err(err) => {
+            error!("can't read {}: {err}", file.display());
+            Err((StatusCode::INTERNAL_SERVER_ERROR, pages::server_error()))
+        }
+    }
 }
 
 /// `GET /healthz`: "is the app up?", for the deploy script and monitoring.
@@ -408,6 +440,42 @@ Some *Markdown*.
             header_value(&response, header::CACHE_CONTROL),
             RESUME_CACHE_CONTROL
         );
+    }
+
+    #[tokio::test]
+    async fn resume_is_a_page_that_links_to_the_pdf() {
+        let response = get(&config_with_content("tests/fixtures/content"), "/resume").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(header_value(&response, header::CONTENT_TYPE).starts_with("text/html"));
+        let body = body_text(response).await;
+        for part in [
+            "<title>Resume | Isaac Furqan</title>",
+            "<h1>Test Person</h1>",
+            r#"<a href="mailto:test@example.com">test@example.com</a>"#,
+            r#"<a href="/resume.pdf" download="isaac-furqan-resume.pdf">"#,
+        ] {
+            assert!(body.contains(part), "no {part} in: {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_resume_page_is_a_404() {
+        let response = get(&config_with_content("none"), "/resume").await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(body_text(response).await.contains("Page not found"));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_resume_page_is_a_500_that_does_not_say_why() {
+        let config = config_with_content("tests/fixtures/broken-resume");
+        let response = get(&config, "/resume").await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = body_text(response).await;
+        assert!(body.contains("Something went wrong"), "body was: {body}");
+        // Neither the file's place on the server nor the error.
+        for part in ["resume.md", "UTF-8"] {
+            assert!(!body.contains(part), "{part} in: {body}");
+        }
     }
 
     #[tokio::test]

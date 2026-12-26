@@ -264,6 +264,28 @@ fn only_html_asks_cloudflare_to_leave_it_unchanged() {
 }
 
 #[test]
+fn a_new_resume_shows_without_a_restart() {
+    // A content folder of our own, since this test changes a file in it.
+    let folder = env::temp_dir().join(format!("portfolio-test-resume-{}", process::id()));
+    for name in ["posts", "projects"] {
+        fs::create_dir_all(folder.join(name)).unwrap();
+    }
+    let server = Server::start_with(&[("PORTFOLIO_CONTENT_DIR", folder.to_str().unwrap())]);
+
+    let before = server.get("/resume");
+    fs::write(folder.join("resume.md"), "# First\n").unwrap();
+    let first = server.get("/resume");
+    fs::write(folder.join("resume.md"), "# Second\n").unwrap();
+    let second = server.get("/resume");
+    // Before the checks, so a failed one doesn't leave the folder behind.
+    fs::remove_dir_all(&folder).unwrap();
+
+    assert!(before.starts_with("HTTP/1.1 404"), "response was: {before}");
+    assert!(first.contains("<h1>First</h1>"), "response was: {first}");
+    assert!(second.contains("<h1>Second</h1>"), "response was: {second}");
+}
+
+#[test]
 fn posts_are_read_from_the_content_folder() {
     // The fixture folder has a published post and a draft. The draft is
     // hidden by default...
