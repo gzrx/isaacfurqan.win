@@ -340,38 +340,46 @@ fn a_missing_projects_folder_stops_the_app_at_startup() {
 }
 
 #[test]
-fn check_posts_lists_the_posts_the_site_would_show() {
-    let posts = format!("{FIXTURE_CONTENT}/posts");
-    let output = run_to_exit(&["check-posts", &posts], &[]);
+fn check_content_lists_what_the_site_would_show() {
+    let output = run_to_exit(&["check-content", FIXTURE_CONTENT], &[]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "stderr was: {stderr}");
-    // Only the published post: drafts are hidden, as on the live site.
-    assert_eq!(stdout, "test-post\n");
+    // No drafts: they're hidden, as on the live site.
+    assert_eq!(
+        stdout,
+        "posts/test-post\nprojects/test-project\nprojects/older-project\n"
+    );
     assert!(
-        stderr.contains("2 post(s) checked, 1 shown, 1 draft(s) hidden"),
+        stderr.contains("5 file(s) checked, 1 post(s) and 2 project(s) shown, 2 draft(s) hidden"),
         "stderr was: {stderr}"
     );
 }
 
 #[test]
-fn check_posts_fails_on_a_broken_post_and_names_it() {
-    let broken = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/broken-posts");
-    let output = run_to_exit(&["check-posts", broken], &[]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    // `code()` is the exit code, or `None` if a signal ended the process.
-    assert_eq!(output.status.code(), Some(1), "stderr was: {stderr}");
-    assert!(output.stdout.is_empty());
-    assert!(
-        stderr.contains("no-settings.md: must start with a +++ line"),
-        "stderr was: {stderr}"
-    );
+fn check_content_fails_on_a_broken_file_and_names_it() {
+    // Each case is a folder in tests/fixtures/ and part of the message.
+    for (folder, expected) in [
+        (
+            "broken-post",
+            "posts/no-settings.md: must start with a +++ line",
+        ),
+        ("broken-project", "projects/wrong-month.md: "),
+    ] {
+        let path = format!("{}/tests/fixtures/{folder}", env!("CARGO_MANIFEST_DIR"));
+        let output = run_to_exit(&["check-content", &path], &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // `code()` is the exit code, or `None` if a signal ended the process.
+        assert_eq!(output.status.code(), Some(1), "stderr was: {stderr}");
+        assert!(output.stdout.is_empty());
+        assert!(stderr.contains(expected), "stderr was: {stderr}");
+    }
 }
 
 #[test]
 fn other_arguments_print_the_usage_and_start_nothing() {
     // A slice of slices: each case is a list of arguments of its own length.
-    let cases: [&[&str]; 3] = [&["check-posts"], &["serve"], &["check-posts", "a", "b"]];
+    let cases: [&[&str]; 3] = [&["check-content"], &["serve"], &["check-content", "a", "b"]];
     for args in cases {
         let output = run_to_exit(args, &[]);
         let stderr = String::from_utf8_lossy(&output.stderr);
