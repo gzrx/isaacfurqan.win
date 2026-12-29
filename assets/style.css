@@ -56,7 +56,9 @@ h1 {
 
 .links {
   display: flex;
-  gap: 1.25rem;
+  /* The email address is long: on a narrow phone it goes to the next line. */
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
   padding: 0;
   list-style: none;
 }

@@ -387,6 +387,16 @@ Some *Markdown*.
     }
 
     #[tokio::test]
+    async fn home_page_shows_the_email_address() {
+        let body = body_text(get(&config_with_content("none"), "/").await).await;
+        // Both the link and the visible text, so they can't drift apart.
+        assert!(
+            body.contains(r#"<a href="mailto:hello@isaacfurqan.win">hello@isaacfurqan.win</a>"#),
+            "body was: {body}"
+        );
+    }
+
+    #[tokio::test]
     async fn unknown_path_gets_the_404_page() {
         let response = get(&config_with_content("none"), "/no-such-page").await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);

@@ -63,6 +63,9 @@ pub fn home() -> Html {
             ul.links {
                 li { a href="https://github.com/gzrx" { "GitHub" } }
                 li { a href="https://www.linkedin.com/in/isaacfurqan" { "LinkedIn" } }
+                // `mailto:` opens the visitor's mail app. The text is the address
+                // itself, so it can also be read and copied without one.
+                li { a href="mailto:hello@isaacfurqan.win" { "hello@isaacfurqan.win" } }
             }
         },
     )
