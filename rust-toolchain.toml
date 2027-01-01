@@ -5,7 +5,7 @@
 # arrives as a pull request (Dependabot) instead of silently.
 # Docs: https://rust-lang.github.io/rustup/overrides.html#the-toolchain-file
 [toolchain]
-channel = "1.100.1"
+channel = "1.101.0"
 # "minimal" = only the compiler, cargo and the standard library; no offline docs.
 profile = "minimal"
 # `cargo fmt` and `cargo clippy`.
